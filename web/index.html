@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shopify AI Translator</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b14;
+    --surface: rgba(255,255,255,0.04);
+    --surface2: rgba(255,255,255,0.07);
+    --border: rgba(255,255,255,0.08);
+    --accent: #00d4ff;
+    --accent2: #7c3aed;
+    --green: #10b981;
+    --red: #ef4444;
+    --yellow: #f59e0b;
+    --text: #e2e8f0;
+    --muted: #64748b;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Inter',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
+  body::before {
+    content:''; position:fixed; inset:0; z-index:-1;
+    background: radial-gradient(ellipse 80% 60% at 10% 10%, rgba(0,212,255,0.07) 0%, transparent 60%),
+                radial-gradient(ellipse 60% 50% at 90% 90%, rgba(124,58,237,0.08) 0%, transparent 60%);
+  }
+  .header {
+    display:flex; align-items:center; gap:14px; padding:20px 32px;
+    border-bottom:1px solid var(--border);
+    background:rgba(7,11,20,0.8); backdrop-filter:blur(20px);
+    position:sticky; top:0; z-index:100;
+  }
+  .logo { width:36px; height:36px; border-radius:10px;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));
+    display:flex; align-items:center; justify-content:center; font-size:18px; }
+  .header h1 { font-size:18px; font-weight:600; letter-spacing:-0.3px; }
+  .header .store-badge {
+    margin-left:auto; display:flex; align-items:center; gap:8px;
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:20px; padding:6px 14px; font-size:13px; color:var(--muted);
+  }
+  .store-badge .dot { width:7px; height:7px; border-radius:50%; background:var(--green); flex-shrink:0;
+    box-shadow:0 0 6px var(--green); animation:pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+
+  .layout { display:grid; grid-template-columns:380px 1fr; gap:24px; padding:24px 32px; max-width:1400px; margin:0 auto; }
+  @media(max-width:900px){ .layout{grid-template-columns:1fr; padding:16px;} }
+
+  .card {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:16px; padding:22px; backdrop-filter:blur(12px);
+    margin-bottom:20px;
+  }
+  .card-title { font-size:13px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.8px; margin-bottom:16px; }
+
+  .info-grid { display:grid; gap:10px; }
+  .info-row { display:flex; justify-content:space-between; align-items:center; font-size:13px; }
+  .info-row span:first-child { color:var(--muted); }
+  .info-row span:last-child { font-weight:500; }
+  .badge { padding:3px 10px; border-radius:20px; font-size:11px; font-weight:600; }
+  .badge-green { background:rgba(16,185,129,.15); color:var(--green); border:1px solid rgba(16,185,129,.3); }
+  .badge-blue { background:rgba(0,212,255,.1); color:var(--accent); border:1px solid rgba(0,212,255,.2); }
+  .badge-red { background:rgba(239,68,68,.15); color:var(--red); border:1px solid rgba(239,68,68,.3); }
+
+  /* Language grid */
+  .lang-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .lang-chip {
+    display:flex; align-items:center; gap:7px; padding:8px 10px;
+    border:1px solid var(--border); border-radius:10px;
+    cursor:pointer; transition:all .2s; font-size:12px; font-weight:500;
+    background:var(--surface); user-select:none;
+  }
+  .lang-chip:hover { border-color:var(--accent); background:rgba(0,212,255,.05); }
+  .lang-chip.selected { border-color:var(--accent); background:rgba(0,212,255,.1); color:var(--accent); }
+  .lang-chip .flag { font-size:16px; line-height:1; }
+  .lang-actions { display:flex; gap:8px; margin-bottom:12px; }
+  .btn-text { background:none; border:1px solid var(--border); color:var(--muted); border-radius:8px;
+    padding:5px 12px; font-size:12px; cursor:pointer; transition:all .2s; }
+  .btn-text:hover { border-color:var(--accent); color:var(--accent); }
+
+  /* Settings */
+  .setting-row { display:flex; align-items:center; justify-content:space-between; padding:10px 0;
+    border-bottom:1px solid var(--border); }
+  .setting-row:last-child { border-bottom:none; }
+  .setting-label { font-size:13px; font-weight:500; }
+  .setting-desc { font-size:11px; color:var(--muted); margin-top:2px; }
+  .toggle { position:relative; width:44px; height:24px; flex-shrink:0; }
+  .toggle input { opacity:0; width:0; height:0; }
+  .toggle-slider {
+    position:absolute; inset:0; border-radius:24px;
+    background:var(--surface2); border:1px solid var(--border);
+    cursor:pointer; transition:.3s;
+  }
+  .toggle-slider::before {
+    content:''; position:absolute; width:18px; height:18px;
+    left:3px; top:2px; border-radius:50%;
+    background:var(--muted); transition:.3s;
+  }
+  .toggle input:checked + .toggle-slider { background:rgba(0,212,255,.2); border-color:var(--accent); }
+  .toggle input:checked + .toggle-slider::before { transform:translateX(20px); background:var(--accent); }
+
+  input[type=number], input[type=text] {
+    background:var(--surface2); border:1px solid var(--border); color:var(--text);
+    border-radius:8px; padding:7px 12px; font-size:13px; width:100%; outline:none;
+    transition:.2s; font-family:inherit;
+  }
+  input[type=number]:focus, input[type=text]:focus { border-color:var(--accent); background:rgba(0,212,255,.05); }
+  .input-group { margin-top:8px; }
+  .input-group label { font-size:12px; color:var(--muted); display:block; margin-bottom:5px; }
+
+  .btn-start {
+    width:100%; padding:14px; border-radius:12px; border:none; cursor:pointer;
+    font-size:15px; font-weight:600; letter-spacing:.3px;
+    background:linear-gradient(135deg,var(--accent),#0099cc);
+    color:#000; transition:.2s; margin-top:16px;
+    box-shadow:0 4px 20px rgba(0,212,255,.25);
+  }
+  .btn-start:hover { transform:translateY(-1px); box-shadow:0 6px 24px rgba(0,212,255,.4); }
+  .btn-start:disabled { background:var(--surface2); color:var(--muted); cursor:not-allowed;
+    transform:none; box-shadow:none; }
+
+  /* Right panel */
+  .progress-card { min-height:320px; }
+  .progress-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
+  .status-pill { padding:4px 12px; border-radius:20px; font-size:12px; font-weight:600; }
+  .status-idle { background:var(--surface2); color:var(--muted); }
+  .status-running { background:rgba(245,158,11,.15); color:var(--yellow); border:1px solid rgba(245,158,11,.3); }
+  .status-done { background:rgba(16,185,129,.15); color:var(--green); border:1px solid rgba(16,185,129,.3); }
+  .status-error { background:rgba(239,68,68,.15); color:var(--red); border:1px solid rgba(239,68,68,.3); }
+
+  .progress-bar-wrap { height:6px; background:var(--surface2); border-radius:6px; margin-bottom:16px; overflow:hidden; }
+  .progress-bar { height:100%; border-radius:6px; background:linear-gradient(90deg,var(--accent),var(--accent2));
+    transition:width .4s ease; box-shadow:0 0 10px rgba(0,212,255,.4); }
+
+  .log-box {
+    height:360px; overflow-y:auto; background:rgba(0,0,0,.3);
+    border:1px solid var(--border); border-radius:12px; padding:14px;
+    font-size:12px; font-family:'Courier New',monospace; line-height:1.7;
+  }
+  .log-box::-webkit-scrollbar { width:4px; }
+  .log-box::-webkit-scrollbar-thumb { background:var(--border); border-radius:4px; }
+  .log-entry { padding:1px 0; }
+  .log-time { color:var(--muted); margin-right:8px; }
+  .log-ok { color:var(--green); }
+  .log-err { color:var(--red); }
+  .log-info { color:var(--text); }
+  .log-seo { color:var(--accent2); }
+  .log-warn { color:var(--yellow); }
+
+  .summary-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:16px; }
+  .stat-card { background:var(--surface2); border:1px solid var(--border); border-radius:12px; padding:14px; text-align:center; }
+  .stat-num { font-size:26px; font-weight:700; line-height:1; }
+  .stat-label { font-size:11px; color:var(--muted); margin-top:4px; }
+
+  /* History */
+  .history-list { display:flex; flex-direction:column; gap:8px; }
+  .history-item {
+    display:flex; align-items:center; gap:12px; padding:10px 14px;
+    background:var(--surface2); border:1px solid var(--border); border-radius:10px;
+    font-size:12px;
+  }
+  .history-item .hi-id { font-family:monospace; color:var(--accent); width:60px; flex-shrink:0; }
+  .history-item .hi-info { flex:1; color:var(--muted); }
+  .hi-empty { color:var(--muted); font-size:13px; text-align:center; padding:20px; }
+
+  .divider { height:1px; background:var(--border); margin:4px 0; }
+  .spinner { display:inline-block; width:14px; height:14px; border:2px solid var(--border);
+    border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; vertical-align:middle; margin-right:6px; }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  /* Modal */
+  .modal-overlay {
+    position:fixed; inset:0; background:rgba(0,0,0,0.6); backdrop-filter:blur(4px);
+    display:none; align-items:center; justify-content:center; z-index:1000;
+  }
+  .modal {
+    background:var(--bg); border:1px solid var(--border); border-radius:16px;
+    width:500px; max-width:90vw; padding:24px; box-shadow:0 10px 40px rgba(0,0,0,0.5);
+  }
+  .modal-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; }
+  .modal-title { font-size:16px; font-weight:600; }
+  .modal-close { background:none; border:none; color:var(--muted); font-size:20px; cursor:pointer; }
+  .modal-close:hover { color:var(--text); }
+  .modal-footer { display:flex; justify-content:flex-end; gap:12px; margin-top:24px; }
+  .btn-secondary { background:var(--surface2); border:1px solid var(--border); color:var(--text); padding:8px 16px; border-radius:8px; cursor:pointer; }
+  .btn-primary { background:var(--accent); border:none; color:#000; padding:8px 16px; border-radius:8px; font-weight:600; cursor:pointer; }
+  .btn-icon { background:var(--surface2); border:1px solid var(--border); color:var(--text); padding:6px 12px; border-radius:8px; cursor:pointer; font-size:13px; display:flex; align-items:center; gap:6px; }
+  .btn-icon:hover { border-color:var(--accent); color:var(--accent); }
+</style>
+</head>
+<body>
+
+<header class="header">
+  <div class="logo">🌐</div>
+  <h1>Shopify AI 翻译引擎</h1>
+  
+  <div style="margin-left:auto; display:flex; align-items:center; gap:12px;">
+    <select id="storeSelector" onchange="switchStore()" style="padding:6px 10px; border-radius:6px; background:var(--surface2); border:1px solid var(--border); color:var(--text); outline:none; cursor:pointer; font-size:13px;">
+      <option value="">加载店铺中...</option>
+    </select>
+    <button class="btn-secondary" style="padding:6px 12px; font-size:13px;" onclick="openStoreManager()">管理多店铺</button>
+    
+    <button class="btn-icon" onclick="openSettingsModal()">
+      <span>⚙️</span> API 密钥设置
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- LEFT COLUMN -->
+  <div>
+    <!-- Store Info -->
+    <div class="card">
+      <div class="card-title">店铺信息</div>
+      <div class="info-grid">
+        <div class="info-row"><span>主域名</span><span id="infoDomain">—</span></div>
+        <div class="info-row"><span>API 版本</span><span id="infoApi">—</span></div>
+        <div class="info-row"><span>源语言</span><span id="infoSource">—</span></div>
+        <div class="info-row"><span>目标语言</span><span id="infoCount">—</span></div>
+        <div class="info-row"><span>Gemini 密钥 (SEO)</span><span id="infoGemini">—</span></div>
+      </div>
+    </div>
+
+    <!-- Language Selection -->
+    <div class="card">
+      <div class="card-title">选择目标语言</div>
+      <div class="lang-actions">
+        <button class="btn-text" onclick="selectAllLangs()">全选</button>
+        <button class="btn-text" onclick="clearAllLangs()">全不选</button>
+      </div>
+      <div class="lang-grid" id="langGrid">
+        <div style="color:var(--muted);font-size:13px">加载中...</div>
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div class="card">
+      <div class="card-title">运行设置</div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">启用 SEO 大词重写</div>
+          <div class="setting-desc">使用 Gemini AI 自动替换长尾词（需配置密钥）</div>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="toggleSeo">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">演练模式 (Dry Run)</div>
+          <div class="setting-desc">仅执行翻译过程，不真实写入 Shopify</div>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="toggleDryRun">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+
+      <div class="divider" style="margin:12px 0"></div>
+      
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">翻译内容类型</div>
+          <div class="setting-desc">勾选需要翻译的资源（默认全选）</div>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
+          <label><input type="checkbox" name="resType" value="PRODUCT" checked> 产品 (Products)</label>
+          <label><input type="checkbox" name="resType" value="ARTICLE" checked> 博客文章 (Articles)</label>
+          <label><input type="checkbox" name="resType" value="PAGE" checked> 独立页面 (Pages)</label>
+          <label><input type="checkbox" name="resType" value="COLLECTION"> 产品集 (Collections)</label>
+          <label><input type="checkbox" name="resType" value="BLOG"> 博客分类 (Blogs)</label>
+        </div>
+      </div>
+      
+      <div class="setting-row" style="margin-top:10px">
+        <div>
+          <div class="setting-label">强制覆盖翻译 (Force Translate)</div>
+          <div class="setting-desc">默认会自动跳过已翻译内容。开启此项将重新翻译所有内容。</div>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" id="toggleForce">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+
+      <div class="divider" style="margin:12px 0"></div>
+
+      <div class="input-group">
+        <label>限制处理数量（留空表示处理全部）</label>
+        <input type="number" id="inputLimit" placeholder="例：10" min="1">
+      </div>
+
+      <div class="input-group" style="margin-top:10px">
+        <label>指定产品 ID（多个用逗号分隔，可选）</label>
+        <input type="text" id="inputProductIds" placeholder="例：7385619300519,1234567890">
+      </div>
+
+      <div class="input-group" style="margin-top:10px">
+        <label>管理员安全验证密钥 (Admin Key)</label>
+        <input type="text" id="inputAdminKey" placeholder="请输入 ADMIN_KEY" value="ADMIN_KEY">
+      </div>
+
+      <div style="display:flex; gap:10px; margin-top:20px;">
+        <button class="btn-start" id="btnStart" onclick="startJob()" style="flex:1">
+          ▶ 开始翻译任务
+        </button>
+        <button class="btn-secondary" id="btnStop" onclick="stopJob()" style="flex:0.4; display:none; border-color:var(--red); color:var(--red);">
+          ■ 停止
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT COLUMN -->
+  <div>
+    <!-- Progress -->
+    <div class="card progress-card">
+      <div class="progress-header">
+        <div class="card-title" style="margin:0">实时执行日志</div>
+        <span class="status-pill status-idle" id="statusPill">就绪</span>
+      </div>
+      <div class="progress-bar-wrap">
+        <div class="progress-bar" id="progressBar" style="width:0%"></div>
+      </div>
+      <div class="log-box" id="logBox">
+        <div class="log-entry" style="color:var(--muted)">等待启动...</div>
+      </div>
+
+      <!-- Summary (hidden until done) -->
+      <div id="summarySection" style="display:none">
+        <div class="summary-grid" id="summaryGrid"></div>
+      </div>
+    </div>
+    
+    <!-- API Usage Stats -->
+    <div class="card">
+      <div class="card-title">运行统计 & API 用量</div>
+      <div class="info-grid" style="font-size:13px;">
+        <div class="info-row">
+          <span>Google Translate (免费)</span>
+          <span id="statGoogle">加载中...</span>
+        </div>
+        <div class="info-row">
+          <span>MyMemory API (免费)</span>
+          <span id="statMymemory">加载中...</span>
+        </div>
+        <div class="info-row">
+          <span>Gemini API 请求</span>
+          <span id="statGemini">加载中...</span>
+        </div>
+        <div class="info-row">
+          <span>Groq API 请求</span>
+          <span id="statGroq">加载中...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- History -->
+    <div class="card">
+      <div class="card-title">任务历史记录</div>
+      <div class="history-list" id="historyList">
+        <div class="hi-empty">暂无运行记录</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Settings Modal -->
+<div class="modal-overlay" id="settingsModal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">系统配置与 API 密钥</div>
+      <button class="modal-close" onclick="closeSettingsModal()">&times;</button>
+    </div>
+    
+    <div style="padding:12px; background:rgba(0,212,255,0.1); border:1px solid rgba(0,212,255,0.3); border-radius:8px; margin-bottom:16px; font-size:13px; color:var(--accent); display:flex; justify-content:space-between; align-items:center;">
+      <span>💡 Shopify 店铺的 Domain 和 Token 现已转移至专门的多店铺管理器。</span>
+      <button class="btn-secondary" style="font-size:12px; padding:4px 8px; border-color:var(--accent); color:var(--accent);" onclick="closeSettingsModal(); openStoreManager();">去配置店铺</button>
+    </div>
+    
+    <div class="input-group">
+      <label>Gemini API Key (免费, 用于SEO)</label>
+      <input type="text" id="set_gemini" placeholder="AIzaSy...">
+    </div>
+    <div class="input-group">
+      <label>Groq API Key (备用SEO)</label>
+      <input type="text" id="set_groq" placeholder="gsk_...">
+    </div>
+    <div class="input-group">
+      <label>DeepL API Key (高级翻译, 可选)</label>
+      <input type="text" id="set_deepl" placeholder="...">
+      <div id="deepl_usage" style="font-size:12px; color:var(--muted); margin-top:4px;"></div>
+    </div>
+    
+    <div class="divider" style="margin:16px 0"></div>
+    
+    <div class="input-group">
+      <label>Admin Key (前端验证密码, 可自行修改)</label>
+      <input type="text" id="set_admin" placeholder="ADMIN_KEY">
+    </div>
+    
+    <div class="modal-footer">
+      <button class="btn-secondary" onclick="closeSettingsModal()">取消</button>
+      <button class="btn-primary" onclick="saveSettings()">保存配置</button>
+    </div>
+  </div>
+</div>
+
+<!-- Store Manager Modal -->
+<div class="modal-overlay" id="storeModal">
+  <div class="modal" id="storeModalContent">
+    <div class="modal-header">
+      <div class="modal-title">多店铺管理</div>
+      <button class="modal-close" onclick="closeStoreManager()">&times;</button>
+    </div>
+    
+    <div class="store-list" id="storeList" style="margin-top:16px; margin-bottom:15px; max-height:200px; overflow-y:auto; border:1px solid rgba(255,255,255,0.1); border-radius:6px; padding:10px;">
+      <!-- Stores go here -->
+    </div>
+
+    <div class="divider" style="margin:16px 0"></div>
+    <div class="modal-title" style="font-size:14px; margin-bottom:12px;">添加新店铺</div>
+    <div class="input-group">
+      <label>Shopify Store Domain (例: xxx.myshopify.com)</label>
+      <input type="text" id="new_store_domain" placeholder="...">
+    </div>
+    <div class="input-group">
+      <label>Shopify Access Token (shpat_...)</label>
+      <input type="text" id="new_store_token" placeholder="...">
+    </div>
+    <div class="input-group">
+      <label>Shopify API Version (默认 2025-01)</label>
+      <input type="text" id="new_store_api" value="2025-01">
+    </div>
+    
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+      <button class="btn-secondary" onclick="closeStoreManager()">关闭</button>
+      <button class="btn-primary" onclick="addStore()">保存店铺</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let allLocales = [];
+  let selectedLocales = new Set();
+  let currentJobId = null;
+  let eventSource = null;
+
+  // 初始化：加载店铺信息
+  async function init() {
+    await fetchStores();
+  }
+
+  async function fetchStores() {
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    try {
+      const r = await fetch('/api/stores', { headers: { 'x-admin-key': adminKey } });
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      
+      const sel = document.getElementById('storeSelector');
+      sel.innerHTML = '';
+      if (d.stores.length === 0) {
+        sel.innerHTML = '<option value="">无店铺，请添加</option>';
+        return;
+      }
+      
+      d.stores.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.domain;
+        opt.textContent = s.domain;
+        sel.appendChild(opt);
+      });
+      
+      // Load current selected store info
+      loadStoreInfo(sel.value);
+      
+    } catch(e) {
+      document.getElementById('storeSelector').innerHTML = '<option value="">鉴权失败或网络错误</option>';
+    }
+  }
+
+  function switchStore() {
+    const val = document.getElementById('storeSelector').value;
+    if (val) loadStoreInfo(val);
+  }
+
+  async function loadStoreInfo(domain) {
+    try {
+      const r = await fetch(`/api/store-info?domain=${domain}`);
+      if (!r.ok) throw new Error(await r.text());
+      const d = await r.json();
+
+      document.getElementById('infoDomain').textContent = d.domain;
+      document.getElementById('infoApi').textContent = d.api_version;
+      document.getElementById('infoSource').textContent = d.source_locale?.toUpperCase() || '—';
+      document.getElementById('infoCount').textContent = d.target_locales.length + ' 种语言';
+      document.getElementById('infoGemini').innerHTML = d.gemini_key_set
+        ? '<span class="badge badge-green">已配置</span>'
+        : '<span class="badge badge-red">未配置</span>';
+
+      allLocales = d.target_locales; // [{'code': 'es', 'name': 'Spanish'}]
+      selectedLocales.clear();
+      renderLangGrid(allLocales);
+      selectAllLangs();
+      loadHistory();
+      loadStats();
+    } catch(e) {
+      addLog('err', '无法连接到 Shopify: ' + e.message);
+    }
+  }
+
+  async function loadStats() {
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    try {
+      const r = await fetch('/api/usage/stats', { headers: { 'x-admin-key': adminKey } });
+      if(r.ok) {
+        const stats = await r.json();
+        document.getElementById('statGoogle').innerHTML = `<strong style="color:var(--text)">${(stats.google_chars || 0).toLocaleString()}</strong> 字符`;
+        document.getElementById('statMymemory').innerHTML = `<strong style="color:var(--text)">${(stats.mymemory_words || 0).toLocaleString()}</strong> 词`;
+        document.getElementById('statGemini').innerHTML = `<strong style="color:var(--text)">${(stats.gemini_requests || 0).toLocaleString()}</strong> 次`;
+        document.getElementById('statGroq').innerHTML = `<strong style="color:var(--text)">${(stats.groq_requests || 0).toLocaleString()}</strong> 次`;
+      }
+    } catch(e) {}
+  }
+
+  function renderLangGrid(locales) {
+    const grid = document.getElementById('langGrid');
+    grid.innerHTML = '';
+    locales.forEach(loc => {
+      const localeCode = loc.code;
+      const localeName = loc.name;
+      const chip = document.createElement('div');
+      chip.className = 'lang-chip';
+      chip.dataset.locale = localeCode;
+      chip.innerHTML = `<span class="flag">🌐</span><span>${localeName} (${localeCode})</span>`;
+      chip.onclick = () => toggleLang(localeCode, chip);
+      grid.appendChild(chip);
+    });
+  }
+
+  function toggleLang(localeCode, chip) {
+    if (selectedLocales.has(localeCode)) {
+      selectedLocales.delete(localeCode);
+      chip.classList.remove('selected');
+    } else {
+      selectedLocales.add(localeCode);
+      chip.classList.add('selected');
+    }
+  }
+
+  function selectAllLangs() {
+    allLocales.forEach(l => selectedLocales.add(l.code));
+    document.querySelectorAll('.lang-chip').forEach(c => c.classList.add('selected'));
+  }
+
+  function clearAllLangs() {
+    selectedLocales.clear();
+    document.querySelectorAll('.lang-chip').forEach(c => c.classList.remove('selected'));
+  }
+
+  async function startJob() {
+    if (selectedLocales.size === 0) {
+      alert('请至少选择一种目标语言！');
+      return;
+    }
+    const adminKey = document.getElementById('inputAdminKey').value.trim();
+    if (!adminKey) { alert('请输入管理员验证密钥 (Admin Key)'); return; }
+
+    const limitVal = document.getElementById('inputLimit').value;
+    const productIdsVal = document.getElementById('inputProductIds').value;
+    const storeDomain = document.getElementById('storeSelector').value;
+    
+    if (!storeDomain) { alert('没有选择店铺'); return; }
+
+    // 获取选中的资源类型
+    const resourceTypes = Array.from(document.querySelectorAll('input[name="resType"]:checked')).map(cb => cb.value);
+    if (resourceTypes.length === 0) { alert('请至少选择一种翻译内容类型'); return; }
+
+    const config = {
+      store_domain: storeDomain,
+      enable_seo: document.getElementById('toggleSeo').checked,
+      dry_run: document.getElementById('toggleDryRun').checked,
+      force_translate: document.getElementById('toggleForce').checked,
+      locales: [...selectedLocales],
+      resource_types: resourceTypes,
+      product_ids: productIdsVal ? productIdsVal.split(',').map(s=>s.trim()).filter(Boolean) : [],
+      limit: limitVal ? parseInt(limitVal) : null,
+      skip_seo_ids: [],
+      admin_key: adminKey,
+    };
+
+    // 重置 UI
+    document.getElementById('logBox').innerHTML = '';
+    document.getElementById('summarySection').style.display = 'none';
+    document.getElementById('progressBar').style.width = '0%';
+    setStatus('running');
+    document.getElementById('btnStart').disabled = true;
+    document.getElementById('btnStop').style.display = 'block';
+    
+    try {
+      const r = await fetch('/api/jobs', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(config),
+      });
+      if (!r.ok) {
+        const err = await r.json();
+        throw new Error(err.detail || 'Failed to start job');
+      }
+      const data = await r.json();
+      currentJobId = data.job_id;
+      addLog('info', `任务已启动: #${currentJobId}`);
+      subscribeSSE(currentJobId);
+    } catch(e) {
+      addLog('err', '启动失败: ' + e.message);
+      document.getElementById('btnStart').disabled = false;
+      document.getElementById('btnStop').style.display = 'none';
+    }
+  }
+
+  async function stopJob() {
+    if (!currentJobId) return;
+    if (!confirm('确定要强制停止当前任务吗？')) return;
+    try {
+      const r = await fetch(`/api/jobs/${currentJobId}/stop`, { method: 'POST' });
+      const d = await r.json();
+      addLog('warn', '正在停止任务...');
+    } catch(e) {
+      alert('停止请求失败');
+    }
+  }
+
+  function subscribeSSE(jobId) {
+    if (eventSource) eventSource.close();
+    eventSource = new EventSource(`/api/jobs/${jobId}/stream`);
+
+    eventSource.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      handleEvent(data);
+    };
+    eventSource.onerror = () => {
+      addLog('warn', '连接中断，正在尝试重连...');
+    };
+  }
+
+  function handleEvent(data) {
+    const t = data.type;
+    let previewLink = '';
+    if (data.domain && data.handle && data.locale) {
+      previewLink = ` <a href="https://${data.domain}/${data.locale}/products/${data.handle}" target="_blank" style="color:var(--accent); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--accent); padding:1px 4px; border-radius:3px;">🔍 预览翻译</a>`;
+    }
+
+    if (t === 'log') {
+      const cls = data.level === 'error' ? 'err' : (data.message.includes('SEO') ? 'seo' : 'info');
+      addLog(cls, escHtml(data.message) + previewLink);
+    } else if (t === 'locales') {
+      addLog('ok', escHtml(data.message));
+    } else if (t === 'product_start') {
+      addLog('info', escHtml(data.message));
+    } else if (t === 'product_done') {
+      const color = data.failed.length ? 'warn' : 'ok';
+      // 为 product_done 添加默认语言的预览（取第一个成功语言）
+      const firstSuccess = data.success && data.success[0];
+      let p2 = '';
+      if (data.domain && data.handle && firstSuccess) {
+         p2 = ` <a href="https://${data.domain}/${firstSuccess}/products/${data.handle}" target="_blank" style="color:var(--green); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--green); padding:1px 4px; border-radius:3px;">🔍 查看线上结果</a>`;
+      }
+      addLog(color, `✓ ${escHtml(data.message)}` + p2);
+    } else if (t === 'complete') {
+      const s = data.summary;
+      setStatus('done');
+      showSummary(s);
+      addLog('ok', `任务完成！成功 ${s.total_success} 次，失败 ${s.total_failed} 次。`);
+      document.getElementById('btnStart').disabled = false;
+      document.getElementById('btnStop').style.display = 'none';
+      loadHistory();
+      loadStats();
+      if (eventSource) eventSource.close();
+    } else if (t === 'error') {
+      addLog('err', escHtml(data.message));
+      setStatus('error');
+      document.getElementById('btnStart').disabled = false;
+      document.getElementById('btnStop').style.display = 'none';
+      if (eventSource) eventSource.close();
+    } else if (t === 'stream_end') {
+      if (eventSource) eventSource.close();
+      document.getElementById('btnStart').disabled = false;
+      document.getElementById('btnStop').style.display = 'none';
+    }
+  }
+
+  function addLog(cls, msgHtml) {
+    const box = document.getElementById('logBox');
+    const now = new Date().toLocaleTimeString('en',{hour12:false});
+    const div = document.createElement('div');
+    div.className = 'log-entry';
+    // 注意：这里不再对整个 msgHtml 进行 escHtml，因为我们可能插入了 <a> 标签
+    // 我们需要在发送前处理消息文本，或者在这里安全处理
+    div.innerHTML = `<span class="log-time">${now}</span><span class="log-${cls}">${msgHtml}</span>`;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function escHtml(s) {
+    if (!s) return '';
+    return s.toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  function setStatus(s) {
+    const pill = document.getElementById('statusPill');
+    pill.className = 'status-pill status-' + s;
+    const labels = {idle:'就绪', running:'运行中...', done:'已完成', error:'异常终止'};
+    pill.textContent = labels[s] || s;
+    if (s === 'running') {
+      document.getElementById('progressBar').style.width = '100%';
+      document.getElementById('progressBar').style.transition = 'width 60s linear';
+    } else {
+      document.getElementById('progressBar').style.transition = '';
+      document.getElementById('progressBar').style.width = s === 'done' ? '100%' : '0%';
+    }
+  }
+
+  function showSummary(s) {
+    const sec = document.getElementById('summarySection');
+    sec.style.display = 'block';
+    document.getElementById('summaryGrid').innerHTML = `
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--accent)">${s.products_processed}</div>
+        <div class="stat-label">处理产品数</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--green)">${s.total_success}</div>
+        <div class="stat-label">成功推送次</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:${s.total_failed?'var(--red)':'var(--green)'}">${s.total_failed}</div>
+        <div class="stat-label">失败次</div>
+      </div>
+    `;
+  }
+
+  async function loadHistory() {
+    try {
+      const r = await fetch('/api/jobs');
+      const jobs = await r.json();
+      const list = document.getElementById('historyList');
+      if (!jobs.length) { list.innerHTML = '<div class="hi-empty">暂无运行记录</div>'; return; }
+      list.innerHTML = '';
+      jobs.slice(0,10).forEach(j => {
+        const div = document.createElement('div');
+        div.className = 'history-item';
+        const badgeCls = j.status === 'done' ? 'badge-green' : j.status === 'error' ? 'badge-red' : 'badge-blue';
+        const langs = j.config.locales?.length ? j.config.locales.length + ' 个语言' : '所有语言';
+        const limit = j.config.limit ? `限制:${j.config.limit}` : '所有产品';
+        const seo = j.config.enable_seo ? '· 开启SEO' : '';
+        const dry = j.config.dry_run ? '· 演练模式' : '';
+        const summary = j.summary ? `· ${j.summary.total_success||0} 次成功` : '';
+        const statusMap = { 'done': '完成', 'error': '错误', 'running': '运行中', 'pending': '排队' };
+        div.innerHTML = `
+          <span class="hi-id">#${j.job_id}</span>
+          <span class="hi-info">${langs} · ${limit} ${seo} ${dry} ${summary}</span>
+          <span class="badge ${badgeCls}">${statusMap[j.status] || j.status}</span>
+        `;
+        list.appendChild(div);
+      });
+    } catch(e) {}
+  }
+
+  // Settings Modal Logic
+  function openSettingsModal() {
+    document.getElementById('settingsModal').style.display = 'flex';
+    fetchSettings();
+  }
+  
+  function closeSettingsModal() {
+    document.getElementById('settingsModal').style.display = 'none';
+  }
+  
+  async function fetchSettings() {
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    try {
+      const r = await fetch('/api/settings', {
+        headers: { 'x-admin-key': adminKey }
+      });
+      if (!r.ok) throw new Error('鉴权失败或请求错误');
+      const data = await r.json();
+      
+      document.getElementById('set_gemini').value = data.GEMINI_API_KEY || '';
+      document.getElementById('set_groq').value = data.GROQ_API_KEY || '';
+      document.getElementById('set_deepl').value = data.DEEPL_API_KEY || '';
+      document.getElementById('set_admin').value = data.ADMIN_KEY || '';
+      
+      // 拉取 DeepL 额度
+      fetchDeeplUsage(adminKey);
+    } catch(e) {
+      alert('无法获取配置: ' + e.message + '\n请确认主界面的 Admin Key 正确。');
+      closeSettingsModal();
+    }
+  }
+  
+  async function fetchDeeplUsage(adminKey) {
+    const usageDiv = document.getElementById('deepl_usage');
+    usageDiv.textContent = '获取字符额度中...';
+    try {
+      const r = await fetch('/api/usage/deepl', { headers: { 'x-admin-key': adminKey } });
+      if (!r.ok) throw new Error('');
+      const d = await r.json();
+      if (!d.configured) {
+        usageDiv.textContent = '未配置 DeepL 密钥。DeepL 每月提供 50万 免费字符额度。';
+      } else if (d.error) {
+        usageDiv.textContent = '无法获取用量: ' + d.error;
+      } else {
+        const pct = (d.character_count / d.character_limit * 100).toFixed(1);
+        usageDiv.innerHTML = `本月已用: <strong style="color:var(--text)">${d.character_count.toLocaleString()}</strong> / ${d.character_limit.toLocaleString()} 字符 (${pct}%)`;
+      }
+    } catch (e) {
+      usageDiv.textContent = '';
+    }
+  }
+  
+  async function saveSettings() {
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const payload = {
+      admin_key: adminKey,
+      GEMINI_API_KEY: document.getElementById('set_gemini').value.trim(),
+      GROQ_API_KEY: document.getElementById('set_groq').value.trim(),
+      DEEPL_API_KEY: document.getElementById('set_deepl').value.trim(),
+      ADMIN_KEY: document.getElementById('set_admin').value.trim(),
+    };
+    
+    try {
+      const r = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!r.ok) {
+        const err = await r.json();
+        throw new Error(err.detail || '保存失败');
+      }
+      alert('配置已成功保存！');
+      closeSettingsModal();
+      
+      // 如果改了 Admin Key，更新主界面的输入框
+      if (payload.ADMIN_KEY && !payload.ADMIN_KEY.includes('*')) {
+        document.getElementById('inputAdminKey').value = payload.ADMIN_KEY;
+      }
+      
+      // 重新加载店铺状态
+      init();
+    } catch(e) {
+      alert('保存失败: ' + e.message);
+    }
+  }
+
+  // ============== 多店铺管理逻辑 ==============
+
+  async function openStoreManager() {
+    document.getElementById('storeModal').style.display = 'flex';
+    await fetchStoreListUI();
+  }
+
+  function closeStoreManager() {
+    document.getElementById('storeModal').style.display = 'none';
+    fetchStores(); // 刷新顶部的店铺选择器
+  }
+
+  async function fetchStoreListUI() {
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const listDiv = document.getElementById('storeList');
+    listDiv.innerHTML = '<div style="color:var(--muted); text-align:center;">Loading...</div>';
+    try {
+      const r = await fetch('/api/stores', { headers: { 'x-admin-key': adminKey } });
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      
+      listDiv.innerHTML = '';
+      if (d.stores.length === 0) {
+        listDiv.innerHTML = '<div style="color:gray; text-align:center;">暂无店铺</div>';
+        return;
+      }
+      
+      d.stores.forEach(s => {
+        const item = document.createElement('div');
+        item.style.display = 'flex';
+        item.style.justifyContent = 'space-between';
+        item.style.alignItems = 'center';
+        item.style.padding = '10px';
+        item.style.borderBottom = '1px solid var(--border)';
+        item.style.background = 'var(--surface)';
+        item.style.borderRadius = '8px';
+        item.style.marginBottom = '8px';
+        
+        item.innerHTML = `
+          <div>
+            <div style="font-weight:600; color:var(--text); font-size:14px;">${s.domain}</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">Token: ${s.token}</div>
+            <div style="font-size:11px; color:var(--muted);">API: ${s.api_version}</div>
+          </div>
+          <button class="btn-secondary" style="border-color:var(--red); color:var(--red); padding:4px 8px; font-size:12px;" onclick="deleteStore('${s.domain}')">删除</button>
+        `;
+        listDiv.appendChild(item);
+      });
+    } catch(e) {
+      listDiv.innerHTML = '<div style="color:var(--red); text-align:center;">加载失败，请检查主界面的 Admin Key</div>';
+    }
+  }
+
+  async function addStore() {
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const domain = document.getElementById('new_store_domain').value.trim();
+    const token = document.getElementById('new_store_token').value.trim();
+    const api = document.getElementById('new_store_api').value.trim() || '2025-01';
+    
+    if (!domain || !token) { alert('Domain 和 Token 必填'); return; }
+    
+    const payload = { admin_key: adminKey, domain: domain, token: token, api_version: api };
+    try {
+      const r = await fetch('/api/stores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (r.ok) {
+        document.getElementById('new_store_domain').value = '';
+        document.getElementById('new_store_token').value = '';
+        await fetchStoreListUI();
+      } else {
+        alert('添加失败，可能是 Admin Key 错误');
+      }
+    } catch (e) {
+      alert('添加失败:网络错误');
+    }
+  }
+
+  async function deleteStore(domain) {
+    if (!confirm(`确定要删除店铺 ${domain} 吗？`)) return;
+    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    try {
+      const r = await fetch(`/api/stores/${domain}`, {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey }
+      });
+      if (r.ok) {
+        await fetchStoreListUI();
+      } else {
+        alert('删除失败');
+      }
+    } catch (e) {
+      alert('删除失败:网络错误');
+    }
+  }
+
+  init();
+</script>
+</body>
+</html>

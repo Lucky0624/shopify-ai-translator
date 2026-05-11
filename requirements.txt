@@ -1,0 +1,27 @@
+# Shopify 多语言 AI 翻译与 SEO 优化引擎
+# 核心依赖
+
+# HTTP 请求
+requests>=2.31.0
+
+# 环境变量加载
+python-dotenv>=1.0.0
+
+# 免费翻译引擎（主力：Google Translate，无需 Key）
+deep-translator>=1.11.4
+
+# HTML 解析（保全标签结构）
+beautifulsoup4>=4.12.0
+lxml>=5.0.0
+
+# Google Gemini（SEO 重写，免费 API）
+google-generativeai>=0.8.0
+
+# Groq（SEO 重写备用，免费 API）
+groq>=0.11.0
+
+# 重试机制
+tenacity>=8.2.0
+
+# 美化命令行输出
+rich>=13.7.0

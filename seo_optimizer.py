@@ -1,0 +1,221 @@
+"""
+seo_optimizer.py — SEO 与营销重写模块
+使用 Gemini 2.0 Flash（免费 API）对翻译后内容进行 SEO 优化重写：
+  - 强制将长尾词替换为目标市场高搜索量行业大词
+  - Meta Title ≤ 60 字符，Meta Description ≤ 160 字符
+  - 保留 HTML 结构（body_html 字段）
+
+备用引擎：Groq（Llama 3.3 70B，免费，14400次/天）
+"""
+import logging
+import time
+import json
+from typing import Optional
+
+from config import settings
+from utils.stats_tracker import add_usage
+
+logger = logging.getLogger(__name__)
+
+# SEO 重写字段范围（title 和 meta 字段）
+# body_html 默认不做 SEO 重写（保留翻译结果），可按需开启
+SEO_REWRITE_FIELDS = {"title", "meta_title", "meta_description"}
+
+
+# ─────────────────────────────────────────────
+# Prompt 模板
+# ─────────────────────────────────────────────
+
+def _build_seo_prompt(
+    field_key: str,
+    translated_text: str,
+    target_locale: str,
+    language_name: str,
+) -> str:
+    """构建 SEO 重写 Prompt"""
+
+    constraints = {
+        "title": "标题优化：≤ 70 字符，包含1-2个行业高搜索量大词，去除冗余长尾描述词",
+        "meta_title": "SEO 标题标签：严格 ≤ 60 字符，必须包含最重要的行业大词",
+        "meta_description": "SEO 描述标签：严格 ≤ 160 字符，自然嵌入 2-3 个行业大词，有吸引力",
+        "body_html": "产品描述：保留原有 HTML 标签结构，在关键段落自然植入行业大词，提升 SEO 密度",
+    }
+
+    constraint = constraints.get(field_key, "优化文本使其更适合 SEO")
+
+    return f"""你是一名专业的多语言电商 SEO 文案专家。
+
+任务：对以下{language_name}产品文案进行 SEO 重写。
+
+核心要求：
+1. 必须用目标市场（{language_name}）中搜索量最高的行业"大词"（High-volume keywords）替换原有的长尾描述词
+2. 用自然流畅的{language_name}重写，不要机器翻译腔
+3. {constraint}
+4. 只返回重写后的文本，不要任何解释或标注
+
+原文（已翻译为{language_name}）：
+{translated_text}
+
+重写后的{language_name}文案（直接输出，不要引号或多余格式）："""
+
+
+LOCALE_TO_LANGUAGE = {
+    "ar": "阿拉伯语", "bg": "保加利亚语", "de": "德语", "ru": "俄语",
+    "fr": "法语", "ko": "韩语", "nl": "荷兰语", "mt": "马耳他语",
+    "bn": "孟加拉语", "pt-BR": "巴西葡萄牙语", "pt": "葡萄牙语",
+    "ur": "乌尔都语", "uk": "乌克兰语", "es": "西班牙语", "el": "希腊语",
+    "it": "意大利语", "hi": "印地语", "id": "印度尼西亚语", "vi": "越南语",
+    "en": "英语", "zh-CN": "简体中文", "zh-TW": "繁体中文",
+    "ja": "日语", "th": "泰语", "pl": "波兰语",
+}
+
+
+# ─────────────────────────────────────────────
+# AI 引擎实现
+# ─────────────────────────────────────────────
+
+def _rewrite_via_gemini(prompt: str) -> str:
+    """
+    引擎1：Google Gemini 2.0 Flash（免费 API）
+    15 RPM，100万 TPM/天
+    """
+    import google.generativeai as genai
+
+    if not settings.GEMINI_API_KEY:
+        raise ValueError("GEMINI_API_KEY 未配置")
+
+    genai.configure(api_key=settings.GEMINI_API_KEY)
+    model = genai.GenerativeModel("gemini-2.0-flash")
+
+    response = model.generate_content(
+        prompt,
+        generation_config=genai.types.GenerationConfig(
+            temperature=0.7,
+            max_output_tokens=512,
+        ),
+    )
+    add_usage("gemini_requests", 1)
+    return response.text.strip()
+
+
+def _rewrite_via_groq(prompt: str) -> str:
+    """
+    引擎2：Groq（Llama 3.3 70B，免费备用）
+    14,400 次请求/天
+    """
+    from groq import Groq
+
+    if not settings.GROQ_API_KEY:
+        raise ValueError("GROQ_API_KEY 未配置")
+
+    client = Groq(api_key=settings.GROQ_API_KEY)
+    completion = client.chat.completions.create(
+        model="llama-3.3-70b-versatile",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.7,
+        max_tokens=512,
+    )
+    add_usage("groq_requests", 1)
+    return completion.choices[0].message.content.strip()
+
+
+def _rewrite_with_fallback(prompt: str) -> Optional[str]:
+    """自动故障切换：Gemini → Groq"""
+    engines = []
+
+    if settings.GEMINI_API_KEY:
+        engines.append(("Gemini 2.0 Flash", _rewrite_via_gemini))
+    if settings.GROQ_API_KEY:
+        engines.append(("Groq Llama 3.3", _rewrite_via_groq))
+
+    if not engines:
+        logger.warning("⚠️  未配置任何 SEO 重写 AI Key（GEMINI_API_KEY / GROQ_API_KEY），跳过 SEO 重写")
+        return None
+
+    for engine_name, engine_fn in engines:
+        try:
+            result = engine_fn(prompt)
+            logger.debug(f"  SEO 重写引擎: {engine_name}")
+            return result
+        except Exception as e:
+            logger.warning(f"  {engine_name} 失败: {e}，尝试备用引擎...")
+            time.sleep(2)
+
+    return None
+
+
+# ─────────────────────────────────────────────
+# 主 SEO 重写入口
+# ─────────────────────────────────────────────
+
+def seo_rewrite_field(
+    field_key: str,
+    translated_text: str,
+    target_locale: str,
+) -> str:
+    """
+    对单个字段进行 SEO 重写
+    
+    :param field_key: 字段名（title/meta_title/meta_description/body_html）
+    :param translated_text: 已翻译的文本
+    :param target_locale: 目标语言 locale
+    :return: SEO 优化后的文本（失败时返回原翻译文本）
+    """
+    if not translated_text or not translated_text.strip():
+        return translated_text
+
+    language_name = LOCALE_TO_LANGUAGE.get(target_locale, target_locale)
+    prompt = _build_seo_prompt(field_key, translated_text, target_locale, language_name)
+
+    try:
+        result = _rewrite_with_fallback(prompt)
+        if result:
+            # 简单后处理：去掉首尾引号
+            result = result.strip('"\'""''')
+
+            # Meta 字段长度截断保障
+            if field_key == "meta_title" and len(result) > 60:
+                result = result[:57] + "..."
+                logger.debug(f"  meta_title 超长，已截断至60字符")
+            elif field_key == "meta_description" and len(result) > 160:
+                result = result[:157] + "..."
+                logger.debug(f"  meta_description 超长，已截断至160字符")
+
+            return result
+    except Exception as e:
+        logger.error(f"  SEO 重写失败 [{field_key}/{target_locale}]: {e}")
+
+    return translated_text  # 失败时返回翻译原文
+
+
+def seo_rewrite_product(
+    translations: dict[str, tuple[str, str]],
+    target_locale: str,
+    enable_body_seo: bool = False,
+) -> dict[str, tuple[str, str]]:
+    """
+    对产品所有字段进行 SEO 重写
+    
+    :param translations: {key: (translated_value, digest)} 翻译结果
+    :param target_locale: 目标语言
+    :param enable_body_seo: 是否对 body_html 也做 SEO 重写（默认关闭）
+    :return: SEO 重写后的 {key: (rewritten_value, digest)}
+    """
+    rewritten = {}
+
+    for key, (value, digest) in translations.items():
+        should_rewrite = (
+            key in SEO_REWRITE_FIELDS or
+            (key == "body_html" and enable_body_seo)
+        )
+
+        if should_rewrite:
+            logger.debug(f"  SEO 重写: {key} [{target_locale}]")
+            rewritten_value = seo_rewrite_field(key, value, target_locale)
+            rewritten[key] = (rewritten_value, digest)
+            # Gemini 免费版 15 RPM，每次重写后短暂延迟
+            time.sleep(4.5)
+        else:
+            rewritten[key] = (value, digest)
+
+    return rewritten
