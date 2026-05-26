@@ -62,6 +62,7 @@
   .badge { padding:3px 10px; border-radius:20px; font-size:11px; font-weight:600; }
   .badge-green { background:rgba(16,185,129,.15); color:var(--green); border:1px solid rgba(16,185,129,.3); }
   .badge-blue { background:rgba(0,212,255,.1); color:var(--accent); border:1px solid rgba(0,212,255,.2); }
+  .badge-yellow { background:rgba(245,158,11,.15); color:var(--yellow); border:1px solid rgba(245,158,11,.3); }
   .badge-red { background:rgba(239,68,68,.15); color:var(--red); border:1px solid rgba(239,68,68,.3); }
 
   /* Language grid */
@@ -128,6 +129,7 @@
   .status-idle { background:var(--surface2); color:var(--muted); }
   .status-running { background:rgba(245,158,11,.15); color:var(--yellow); border:1px solid rgba(245,158,11,.3); }
   .status-done { background:rgba(16,185,129,.15); color:var(--green); border:1px solid rgba(16,185,129,.3); }
+  .status-stopped { background:rgba(245,158,11,.15); color:var(--yellow); border:1px solid rgba(245,158,11,.3); }
   .status-error { background:rgba(239,68,68,.15); color:var(--red); border:1px solid rgba(239,68,68,.3); }
 
   .progress-bar-wrap { height:6px; background:var(--surface2); border-radius:6px; margin-bottom:16px; overflow:hidden; }
@@ -149,7 +151,7 @@
   .log-seo { color:var(--accent2); }
   .log-warn { color:var(--yellow); }
 
-  .summary-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:16px; }
+  .summary-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:12px; margin-top:16px; }
   .stat-card { background:var(--surface2); border:1px solid var(--border); border-radius:12px; padding:14px; text-align:center; }
   .stat-num { font-size:26px; font-weight:700; line-height:1; }
   .stat-label { font-size:11px; color:var(--muted); margin-top:4px; }
@@ -162,7 +164,10 @@
     font-size:12px;
   }
   .history-item .hi-id { font-family:monospace; color:var(--accent); width:60px; flex-shrink:0; }
-  .history-item .hi-info { flex:1; color:var(--muted); }
+  .history-item .hi-info { flex:1; color:var(--muted); line-height:1.55; }
+  .history-item .hi-actions { display:flex; gap:6px; flex-shrink:0; }
+  .btn-mini { background:transparent; border:1px solid var(--border); color:var(--muted); padding:3px 8px; border-radius:6px; cursor:pointer; font-size:11px; }
+  .btn-mini:hover { border-color:var(--accent); color:var(--accent); }
   .hi-empty { color:var(--muted); font-size:13px; text-align:center; padding:20px; }
 
   .divider { height:1px; background:var(--border); margin:4px 0; }
@@ -194,16 +199,17 @@
 <header class="header">
   <div class="logo">🌐</div>
   <h1>Shopify AI 翻译引擎</h1>
-  
+
   <div style="margin-left:auto; display:flex; align-items:center; gap:12px;">
     <select id="storeSelector" onchange="switchStore()" style="padding:6px 10px; border-radius:6px; background:var(--surface2); border:1px solid var(--border); color:var(--text); outline:none; cursor:pointer; font-size:13px;">
       <option value="">加载店铺中...</option>
     </select>
     <button class="btn-secondary" style="padding:6px 12px; font-size:13px;" onclick="openStoreManager()">管理多店铺</button>
-    
+
     <button class="btn-icon" onclick="openSettingsModal()">
       <span>⚙️</span> API 密钥设置
     </button>
+    <button class="btn-secondary" style="padding:6px 12px; font-size:13px; border-color:var(--red); color:var(--red);" onclick="shutdownApp()">退出软件</button>
   </div>
 </header>
 
@@ -218,7 +224,7 @@
         <div class="info-row"><span>API 版本</span><span id="infoApi">—</span></div>
         <div class="info-row"><span>源语言</span><span id="infoSource">—</span></div>
         <div class="info-row"><span>目标语言</span><span id="infoCount">—</span></div>
-        <div class="info-row"><span>Gemini 密钥 (SEO)</span><span id="infoGemini">—</span></div>
+        <div class="info-row"><span>AI 密钥 (SEO)</span><span id="infoGemini">—</span></div>
       </div>
     </div>
 
@@ -241,7 +247,7 @@
       <div class="setting-row">
         <div>
           <div class="setting-label">启用 SEO 大词重写</div>
-          <div class="setting-desc">使用 Gemini AI 自动替换长尾词（需配置密钥）</div>
+          <div class="setting-desc">使用 Gemini 或 Groq 增强内容（需配置密钥，可能产生额度消耗）</div>
         </div>
         <label class="toggle">
           <input type="checkbox" id="toggleSeo">
@@ -261,7 +267,7 @@
       </div>
 
       <div class="divider" style="margin:12px 0"></div>
-      
+
       <div class="setting-row">
         <div>
           <div class="setting-label">翻译内容类型</div>
@@ -269,13 +275,15 @@
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
           <label><input type="checkbox" name="resType" value="PRODUCT" checked> 产品 (Products)</label>
-          <label><input type="checkbox" name="resType" value="ARTICLE" checked> 博客文章 (Articles)</label>
+          <label><input type="checkbox" name="resType" value="COLLECTION" checked> 产品集 (Collections)</label>
           <label><input type="checkbox" name="resType" value="PAGE" checked> 独立页面 (Pages)</label>
-          <label><input type="checkbox" name="resType" value="COLLECTION"> 产品集 (Collections)</label>
-          <label><input type="checkbox" name="resType" value="BLOG"> 博客分类 (Blogs)</label>
+          <label><input type="checkbox" name="resType" value="BLOG" checked> 博客分类 (Blogs)</label>
+          <label><input type="checkbox" name="resType" value="ARTICLE" checked> 博客文章 (Articles)</label>
+          <label><input type="checkbox" name="resType" value="SHOP_POLICY"> 店铺政策 (Policies)</label>
+          <label><input type="checkbox" name="resType" value="MENU"> 菜单导航 (Menus)</label>
         </div>
       </div>
-      
+
       <div class="setting-row" style="margin-top:10px">
         <div>
           <div class="setting-label">强制覆盖翻译 (Force Translate)</div>
@@ -301,7 +309,7 @@
 
       <div class="input-group" style="margin-top:10px">
         <label>管理员安全验证密钥 (Admin Key)</label>
-        <input type="text" id="inputAdminKey" placeholder="请输入 ADMIN_KEY" value="ADMIN_KEY">
+        <input type="password" id="inputAdminKey" placeholder="请输入管理密码" autocomplete="current-password">
       </div>
 
       <div style="display:flex; gap:10px; margin-top:20px;">
@@ -335,17 +343,21 @@
         <div class="summary-grid" id="summaryGrid"></div>
       </div>
     </div>
-    
+
     <!-- API Usage Stats -->
     <div class="card">
       <div class="card-title">运行统计 & API 用量</div>
       <div class="info-grid" style="font-size:13px;">
         <div class="info-row">
-          <span>Google Translate (免费)</span>
+          <span>Google Translate (无需 Key)</span>
           <span id="statGoogle">加载中...</span>
         </div>
         <div class="info-row">
-          <span>MyMemory API (免费)</span>
+          <span>DeepL 本地任务累计</span>
+          <span id="statDeepl">加载中...</span>
+        </div>
+        <div class="info-row">
+          <span>MyMemory API (免费限额)</span>
           <span id="statMymemory">加载中...</span>
         </div>
         <div class="info-row">
@@ -369,6 +381,31 @@
   </div>
 </div>
 
+<!-- First-run Admin Password Setup Modal -->
+<div class="modal-overlay" id="setupModal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">首次设置管理密码</div>
+    </div>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">
+      为保护店铺配置与写回操作，请设置一次本机管理密码。以后可在系统配置中修改。
+    </p>
+    <div class="field">
+      <label>新管理密码（至少 8 位）</label>
+      <input type="password" id="setup_admin" placeholder="设置管理密码" autocomplete="new-password">
+    </div>
+    <div class="field">
+      <label>确认管理密码</label>
+      <input type="password" id="setup_admin_confirm" placeholder="再次输入管理密码" autocomplete="new-password">
+    </div>
+    <div id="setupError" style="display:none; font-size:12px; color:var(--red); margin-top:10px;"></div>
+    <div class="modal-footer">
+      <button class="btn-secondary" onclick="shutdownApp()">退出软件</button>
+      <button class="btn-primary" onclick="createAdminKey()">保存并进入面板</button>
+    </div>
+  </div>
+</div>
+
 <!-- Settings Modal -->
 <div class="modal-overlay" id="settingsModal">
   <div class="modal">
@@ -376,18 +413,18 @@
       <div class="modal-title">系统配置与 API 密钥</div>
       <button class="modal-close" onclick="closeSettingsModal()">&times;</button>
     </div>
-    
+
     <div style="padding:12px; background:rgba(0,212,255,0.1); border:1px solid rgba(0,212,255,0.3); border-radius:8px; margin-bottom:16px; font-size:13px; color:var(--accent); display:flex; justify-content:space-between; align-items:center;">
       <span>💡 Shopify 店铺的 Domain 和 Token 现已转移至专门的多店铺管理器。</span>
       <button class="btn-secondary" style="font-size:12px; padding:4px 8px; border-color:var(--accent); color:var(--accent);" onclick="closeSettingsModal(); openStoreManager();">去配置店铺</button>
     </div>
-    
+
     <div class="input-group">
-      <label>Gemini API Key (免费, 用于SEO)</label>
+      <label>Gemini API Key (用于 SEO，额度/计费以服务商为准)</label>
       <input type="text" id="set_gemini" placeholder="AIzaSy...">
     </div>
     <div class="input-group">
-      <label>Groq API Key (备用SEO)</label>
+      <label>Groq API Key (用于 SEO，额度/计费以服务商为准)</label>
       <input type="text" id="set_groq" placeholder="gsk_...">
     </div>
     <div class="input-group">
@@ -395,14 +432,14 @@
       <input type="text" id="set_deepl" placeholder="...">
       <div id="deepl_usage" style="font-size:12px; color:var(--muted); margin-top:4px;"></div>
     </div>
-    
+
     <div class="divider" style="margin:16px 0"></div>
-    
+
     <div class="input-group">
       <label>Admin Key (前端验证密码, 可自行修改)</label>
-      <input type="text" id="set_admin" placeholder="ADMIN_KEY">
+      <input type="password" id="set_admin" placeholder="新的管理密码" autocomplete="new-password">
     </div>
-    
+
     <div class="modal-footer">
       <button class="btn-secondary" onclick="closeSettingsModal()">取消</button>
       <button class="btn-primary" onclick="saveSettings()">保存配置</button>
@@ -417,7 +454,7 @@
       <div class="modal-title">多店铺管理</div>
       <button class="modal-close" onclick="closeStoreManager()">&times;</button>
     </div>
-    
+
     <div class="store-list" id="storeList" style="margin-top:16px; margin-bottom:15px; max-height:200px; overflow-y:auto; border:1px solid rgba(255,255,255,0.1); border-radius:6px; padding:10px;">
       <!-- Stores go here -->
     </div>
@@ -433,10 +470,10 @@
       <input type="text" id="new_store_token" placeholder="...">
     </div>
     <div class="input-group">
-      <label>Shopify API Version (默认 2025-01)</label>
-      <input type="text" id="new_store_api" value="2025-01">
+      <label>Shopify API Version (默认 2026-04)</label>
+      <input type="text" id="new_store_api" value="2026-04">
     </div>
-    
+
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button class="btn-secondary" onclick="closeStoreManager()">关闭</button>
       <button class="btn-primary" onclick="addStore()">保存店铺</button>
@@ -448,37 +485,121 @@
   let allLocales = [];
   let selectedLocales = new Set();
   let currentJobId = null;
-  let eventSource = null;
+  let streamController = null;
+  let maskedAdminKey = '';
+  let seoProviderConfigured = false;
+
+  function getAdminKey() {
+    return document.getElementById('inputAdminKey').value.trim();
+  }
+
+  function authHeaders(headers = {}) {
+    return { ...headers, 'x-admin-key': getAdminKey() };
+  }
+
+  function closeStream() {
+    if (streamController) {
+      streamController.abort();
+      streamController = null;
+    }
+  }
+
+  async function shutdownApp() {
+    if (!confirm('确定要退出翻译软件吗？')) return;
+    try {
+      const response = await fetch('/api/shutdown', {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || '退出失败');
+      closeStream();
+      document.body.innerHTML = '<div style="max-width:480px;margin:18vh auto;padding:32px;text-align:center;color:#e2e8f0;font-family:Inter,sans-serif;"><h2 style="margin-bottom:12px;">软件已退出</h2><p style="color:#64748b;">现在可以关闭此页面。再次打开程序即可重新启动。</p></div>';
+    } catch (e) {
+      alert('退出失败: ' + e.message);
+    }
+  }
 
   // 初始化：加载店铺信息
   async function init() {
+    try {
+      const response = await fetch('/api/setup/status');
+      if (response.ok) {
+        const status = await response.json();
+        if (status.needs_admin_key_setup) {
+          document.getElementById('setupModal').style.display = 'flex';
+          document.getElementById('setup_admin').focus();
+          return;
+        }
+      }
+    } catch (e) {
+      // Continue to the normal login flow if status checking is unavailable.
+    }
+    document.getElementById('setupModal').style.display = 'none';
     await fetchStores();
   }
 
+  async function createAdminKey() {
+    const key = document.getElementById('setup_admin').value.trim();
+    const confirmation = document.getElementById('setup_admin_confirm').value.trim();
+    const errorDiv = document.getElementById('setupError');
+    errorDiv.style.display = 'none';
+
+    if (key.length < 8 || key === 'ADMIN_KEY') {
+      errorDiv.textContent = '请输入至少 8 位且非默认值的管理密码。';
+      errorDiv.style.display = 'block';
+      return;
+    }
+    if (key !== confirmation) {
+      errorDiv.textContent = '两次输入的管理密码不一致。';
+      errorDiv.style.display = 'block';
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/setup/admin-key', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ admin_key: key })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || '设置失败');
+
+      document.getElementById('inputAdminKey').value = key;
+      document.getElementById('setup_admin').value = '';
+      document.getElementById('setup_admin_confirm').value = '';
+      document.getElementById('setupModal').style.display = 'none';
+      await fetchStores();
+    } catch (e) {
+      errorDiv.textContent = '设置失败: ' + e.message;
+      errorDiv.style.display = 'block';
+    }
+  }
+
   async function fetchStores() {
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     try {
       const r = await fetch('/api/stores', { headers: { 'x-admin-key': adminKey } });
       if (!r.ok) throw new Error();
       const d = await r.json();
-      
+
       const sel = document.getElementById('storeSelector');
       sel.innerHTML = '';
       if (d.stores.length === 0) {
         sel.innerHTML = '<option value="">无店铺，请添加</option>';
         return;
       }
-      
+
       d.stores.forEach(s => {
         const opt = document.createElement('option');
         opt.value = s.domain;
         opt.textContent = s.domain;
         sel.appendChild(opt);
       });
-      
+
       // Load current selected store info
       loadStoreInfo(sel.value);
-      
+
     } catch(e) {
       document.getElementById('storeSelector').innerHTML = '<option value="">鉴权失败或网络错误</option>';
     }
@@ -491,7 +612,9 @@
 
   async function loadStoreInfo(domain) {
     try {
-      const r = await fetch(`/api/store-info?domain=${domain}`);
+      const r = await fetch(`/api/store-info?domain=${encodeURIComponent(domain)}`, {
+        headers: authHeaders()
+      });
       if (!r.ok) throw new Error(await r.text());
       const d = await r.json();
 
@@ -499,9 +622,11 @@
       document.getElementById('infoApi').textContent = d.api_version;
       document.getElementById('infoSource').textContent = d.source_locale?.toUpperCase() || '—';
       document.getElementById('infoCount').textContent = d.target_locales.length + ' 种语言';
-      document.getElementById('infoGemini').innerHTML = d.gemini_key_set
+      seoProviderConfigured = Boolean(d.gemini_key_set || d.groq_key_set);
+      document.getElementById('infoGemini').innerHTML = seoProviderConfigured
         ? '<span class="badge badge-green">已配置</span>'
         : '<span class="badge badge-red">未配置</span>';
+      if (!seoProviderConfigured) document.getElementById('toggleSeo').checked = false;
 
       allLocales = d.target_locales; // [{'code': 'es', 'name': 'Spanish'}]
       selectedLocales.clear();
@@ -510,17 +635,18 @@
       loadHistory();
       loadStats();
     } catch(e) {
-      addLog('err', '无法连接到 Shopify: ' + e.message);
+      addLog('err', escHtml('无法连接到 Shopify: ' + e.message));
     }
   }
 
   async function loadStats() {
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     try {
       const r = await fetch('/api/usage/stats', { headers: { 'x-admin-key': adminKey } });
       if(r.ok) {
         const stats = await r.json();
         document.getElementById('statGoogle').innerHTML = `<strong style="color:var(--text)">${(stats.google_chars || 0).toLocaleString()}</strong> 字符`;
+        document.getElementById('statDeepl').innerHTML = `<strong style="color:var(--text)">${(stats.deepl_chars || 0).toLocaleString()}</strong> 字符`;
         document.getElementById('statMymemory').innerHTML = `<strong style="color:var(--text)">${(stats.mymemory_words || 0).toLocaleString()}</strong> 词`;
         document.getElementById('statGemini').innerHTML = `<strong style="color:var(--text)">${(stats.gemini_requests || 0).toLocaleString()}</strong> 次`;
         document.getElementById('statGroq').innerHTML = `<strong style="color:var(--text)">${(stats.groq_requests || 0).toLocaleString()}</strong> 次`;
@@ -537,7 +663,7 @@
       const chip = document.createElement('div');
       chip.className = 'lang-chip';
       chip.dataset.locale = localeCode;
-      chip.innerHTML = `<span class="flag">🌐</span><span>${localeName} (${localeCode})</span>`;
+      chip.innerHTML = `<span class="flag">🌐</span><span>${escHtml(localeName)} (${escHtml(localeCode)})</span>`;
       chip.onclick = () => toggleLang(localeCode, chip);
       grid.appendChild(chip);
     });
@@ -568,14 +694,18 @@
       alert('请至少选择一种目标语言！');
       return;
     }
-    const adminKey = document.getElementById('inputAdminKey').value.trim();
+    const adminKey = getAdminKey();
     if (!adminKey) { alert('请输入管理员验证密钥 (Admin Key)'); return; }
 
     const limitVal = document.getElementById('inputLimit').value;
     const productIdsVal = document.getElementById('inputProductIds').value;
     const storeDomain = document.getElementById('storeSelector').value;
-    
+
     if (!storeDomain) { alert('没有选择店铺'); return; }
+    if (document.getElementById('toggleSeo').checked && !seoProviderConfigured) {
+      alert('启用 SEO 重写前请先在系统配置中添加 Gemini 或 Groq API Key');
+      return;
+    }
 
     // 获取选中的资源类型
     const resourceTypes = Array.from(document.querySelectorAll('input[name="resType"]:checked')).map(cb => cb.value);
@@ -591,7 +721,6 @@
       product_ids: productIdsVal ? productIdsVal.split(',').map(s=>s.trim()).filter(Boolean) : [],
       limit: limitVal ? parseInt(limitVal) : null,
       skip_seo_ids: [],
-      admin_key: adminKey,
     };
 
     // 重置 UI
@@ -601,11 +730,11 @@
     setStatus('running');
     document.getElementById('btnStart').disabled = true;
     document.getElementById('btnStop').style.display = 'block';
-    
+
     try {
       const r = await fetch('/api/jobs', {
         method: 'POST',
-        headers: {'Content-Type':'application/json'},
+        headers: authHeaders({'Content-Type':'application/json'}),
         body: JSON.stringify(config),
       });
       if (!r.ok) {
@@ -617,7 +746,7 @@
       addLog('info', `任务已启动: #${currentJobId}`);
       subscribeSSE(currentJobId);
     } catch(e) {
-      addLog('err', '启动失败: ' + e.message);
+      addLog('err', escHtml('启动失败: ' + e.message));
       document.getElementById('btnStart').disabled = false;
       document.getElementById('btnStop').style.display = 'none';
     }
@@ -627,7 +756,10 @@
     if (!currentJobId) return;
     if (!confirm('确定要强制停止当前任务吗？')) return;
     try {
-      const r = await fetch(`/api/jobs/${currentJobId}/stop`, { method: 'POST' });
+      const r = await fetch(`/api/jobs/${currentJobId}/stop`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
       const d = await r.json();
       addLog('warn', '正在停止任务...');
     } catch(e) {
@@ -635,24 +767,48 @@
     }
   }
 
-  function subscribeSSE(jobId) {
-    if (eventSource) eventSource.close();
-    eventSource = new EventSource(`/api/jobs/${jobId}/stream`);
+  async function subscribeSSE(jobId) {
+    closeStream();
+    streamController = new AbortController();
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/stream`, {
+        headers: authHeaders(),
+        signal: streamController.signal
+      });
+      if (!response.ok || !response.body) {
+        throw new Error('无法连接任务日志流');
+      }
 
-    eventSource.onmessage = (e) => {
-      const data = JSON.parse(e.data);
-      handleEvent(data);
-    };
-    eventSource.onerror = () => {
-      addLog('warn', '连接中断，正在尝试重连...');
-    };
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+        events.forEach(event => {
+          const dataLine = event.split('\n').find(line => line.startsWith('data: '));
+          if (dataLine) handleEvent(JSON.parse(dataLine.slice(6)));
+        });
+      }
+    } catch (e) {
+      if (e.name !== 'AbortError') addLog('warn', escHtml('任务日志连接中断: ' + e.message));
+    }
   }
 
   function handleEvent(data) {
     const t = data.type;
     let previewLink = '';
     if (data.domain && data.handle && data.locale) {
-      previewLink = ` <a href="https://${data.domain}/${data.locale}/products/${data.handle}" target="_blank" style="color:var(--accent); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--accent); padding:1px 4px; border-radius:3px;">🔍 预览翻译</a>`;
+      const resPath = getResourcePath(data.resource_type);
+      if (resPath) {
+        const safeDomain = escHtml(data.domain);
+        const safeHandle = encodeURIComponent(data.handle);
+        const safeLocale = encodeURIComponent(data.locale);
+        previewLink = ` <a href="https://${safeDomain}/${safeLocale}${resPath}${safeHandle}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--accent); padding:1px 4px; border-radius:3px;">🔍 预览翻译</a>`;
+      }
     }
 
     if (t === 'log') {
@@ -663,32 +819,38 @@
     } else if (t === 'product_start') {
       addLog('info', escHtml(data.message));
     } else if (t === 'product_done') {
-      const color = data.failed.length ? 'warn' : 'ok';
-      // 为 product_done 添加默认语言的预览（取第一个成功语言）
+      const color = data.failed && data.failed.length ? 'warn' : 'ok';
       const firstSuccess = data.success && data.success[0];
       let p2 = '';
-      if (data.domain && data.handle && firstSuccess) {
-         p2 = ` <a href="https://${data.domain}/${firstSuccess}/products/${data.handle}" target="_blank" style="color:var(--green); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--green); padding:1px 4px; border-radius:3px;">🔍 查看线上结果</a>`;
+      const resPath = getResourcePath(data.resource_type);
+      if (!data.dry_run && data.domain && data.handle && firstSuccess && resPath) {
+         const safeDomain = escHtml(data.domain);
+         const safeHandle = encodeURIComponent(data.handle);
+         const safeLocale = encodeURIComponent(firstSuccess);
+         p2 = ` <a href="https://${safeDomain}/${safeLocale}${resPath}${safeHandle}" target="_blank" rel="noopener noreferrer" style="color:var(--green); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--green); padding:1px 4px; border-radius:3px;">🔍 查看线上结果</a>`;
       }
       addLog(color, `✓ ${escHtml(data.message)}` + p2);
     } else if (t === 'complete') {
       const s = data.summary;
-      setStatus('done');
+      setStatus(data.status === 'stopped' ? 'stopped' : 'done');
       showSummary(s);
-      addLog('ok', `任务完成！成功 ${s.total_success} 次，失败 ${s.total_failed} 次。`);
+      const successLabel = s.dry_run ? '演练成功' : '成功写回';
+      const resultPrefix = data.status === 'stopped' ? '任务已停止。已完成部分：' : '任务完成！';
+      addLog(data.status === 'stopped' ? 'warn' : 'ok', `${resultPrefix}${successLabel} ${s.total_success || 0} 次，失败 ${s.total_failed || 0} 次，跳过 ${s.total_skipped || 0} 次。`);
       document.getElementById('btnStart').disabled = false;
       document.getElementById('btnStop').style.display = 'none';
       loadHistory();
       loadStats();
-      if (eventSource) eventSource.close();
+      closeStream();
     } else if (t === 'error') {
       addLog('err', escHtml(data.message));
       setStatus('error');
       document.getElementById('btnStart').disabled = false;
       document.getElementById('btnStop').style.display = 'none';
-      if (eventSource) eventSource.close();
+      closeStream();
     } else if (t === 'stream_end') {
-      if (eventSource) eventSource.close();
+      if (data.status === 'stopped') setStatus('stopped');
+      closeStream();
       document.getElementById('btnStart').disabled = false;
       document.getElementById('btnStop').style.display = 'none';
     }
@@ -708,13 +870,26 @@
 
   function escHtml(s) {
     if (!s) return '';
-    return s.toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return s.toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+
+  function getResourcePath(resourceType) {
+    const paths = {
+      'PRODUCT': '/products/',
+      'COLLECTION': '/collections/',
+      'PAGE': '/pages/',
+      'ARTICLE': '/blogs/',
+      'BLOG': '/blogs/',
+      'SHOP_POLICY': '/policies/',
+      'MENU': '/'
+    };
+    return paths[resourceType] || '/products/';
   }
 
   function setStatus(s) {
     const pill = document.getElementById('statusPill');
     pill.className = 'status-pill status-' + s;
-    const labels = {idle:'就绪', running:'运行中...', done:'已完成', error:'异常终止'};
+    const labels = {idle:'就绪', running:'运行中...', done:'已完成', stopped:'已停止', error:'异常终止'};
     pill.textContent = labels[s] || s;
     if (s === 'running') {
       document.getElementById('progressBar').style.width = '100%';
@@ -727,26 +902,70 @@
 
   function showSummary(s) {
     const sec = document.getElementById('summarySection');
+    const processed = Number(s.products_processed) || 0;
+    const success = Number(s.total_success) || 0;
+    const failed = Number(s.total_failed) || 0;
+    const skipped = Number(s.total_skipped) || 0;
+    const interrupted = Number(s.resources_interrupted) || 0;
+    const usage = s.usage || {};
+    const successLabel = s.dry_run ? '演练成功次数' : '成功写回次数';
     sec.style.display = 'block';
     document.getElementById('summaryGrid').innerHTML = `
       <div class="stat-card">
-        <div class="stat-num" style="color:var(--accent)">${s.products_processed}</div>
-        <div class="stat-label">处理产品数</div>
+        <div class="stat-num" style="color:var(--accent)">${processed}</div>
+        <div class="stat-label">处理资源数</div>
       </div>
       <div class="stat-card">
-        <div class="stat-num" style="color:var(--green)">${s.total_success}</div>
-        <div class="stat-label">成功推送次</div>
+        <div class="stat-num" style="color:var(--green)">${success}</div>
+        <div class="stat-label">${successLabel}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-num" style="color:${s.total_failed?'var(--red)':'var(--green)'}">${s.total_failed}</div>
+        <div class="stat-num" style="color:${failed?'var(--red)':'var(--green)'}">${failed}</div>
         <div class="stat-label">失败次</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--muted)">${skipped}</div>
+        <div class="stat-label">已跳过次数</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:${interrupted?'var(--yellow)':'var(--muted)'}">${interrupted}</div>
+        <div class="stat-label">中断资源数</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--accent)">${(usage.google_chars || 0).toLocaleString()}</div>
+        <div class="stat-label">本任务 Google 字符</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--accent)">${(usage.deepl_chars || 0).toLocaleString()}</div>
+        <div class="stat-label">本任务 DeepL 字符</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--accent2)">${(usage.mymemory_words || 0).toLocaleString()}</div>
+        <div class="stat-label">本任务 MyMemory 词</div>
       </div>
     `;
   }
 
+  function formatJobUsage(usage) {
+    if (!usage) return '旧任务未记录用量';
+    const details = [];
+    if (usage.google_chars) details.push(`Google ${usage.google_chars.toLocaleString()} 字符`);
+    if (usage.deepl_chars) details.push(`DeepL ${usage.deepl_chars.toLocaleString()} 字符`);
+    if (usage.mymemory_words) details.push(`MyMemory ${usage.mymemory_words.toLocaleString()} 词`);
+    if (usage.gemini_requests) details.push(`Gemini ${usage.gemini_requests.toLocaleString()} 次`);
+    if (usage.groq_requests) details.push(`Groq ${usage.groq_requests.toLocaleString()} 次`);
+    return details.length ? details.join(' · ') : '本任务无新增引擎用量';
+  }
+
+  function formatHistoryTime(timestamp) {
+    if (!timestamp) return '';
+    const parsed = new Date(timestamp.includes('T') ? timestamp : timestamp.replace(' ', 'T') + 'Z');
+    return Number.isNaN(parsed.getTime()) ? timestamp : parsed.toLocaleString('zh-CN', { hour12: false });
+  }
+
   async function loadHistory() {
     try {
-      const r = await fetch('/api/jobs');
+      const r = await fetch('/api/jobs', { headers: authHeaders() });
       const jobs = await r.json();
       const list = document.getElementById('historyList');
       if (!jobs.length) { list.innerHTML = '<div class="hi-empty">暂无运行记录</div>'; return; }
@@ -754,21 +973,105 @@
       jobs.slice(0,10).forEach(j => {
         const div = document.createElement('div');
         div.className = 'history-item';
-        const badgeCls = j.status === 'done' ? 'badge-green' : j.status === 'error' ? 'badge-red' : 'badge-blue';
-        const langs = j.config.locales?.length ? j.config.locales.length + ' 个语言' : '所有语言';
-        const limit = j.config.limit ? `限制:${j.config.limit}` : '所有产品';
+        const badgeCls = j.status === 'done'
+          ? 'badge-green'
+          : j.status === 'error'
+            ? 'badge-red'
+            : (j.status === 'stopped' || j.status === 'interrupted')
+              ? 'badge-yellow'
+              : 'badge-blue';
+        const time = formatHistoryTime(j.created_at);
+        const domain = j.store_domain || '未知店铺';
+        const types = j.config.resource_types?.length ? j.config.resource_types.join('/') : 'PRODUCT';
+        const langs = j.config.locales?.length ? j.config.locales.join(', ') : '所有已发布语言';
+        const limit = j.config.limit ? `最多 ${j.config.limit} 项` : '不限数量';
         const seo = j.config.enable_seo ? '· 开启SEO' : '';
         const dry = j.config.dry_run ? '· 演练模式' : '';
-        const summary = j.summary ? `· ${j.summary.total_success||0} 次成功` : '';
-        const statusMap = { 'done': '完成', 'error': '错误', 'running': '运行中', 'pending': '排队' };
+        const summaryLabel = j.config.dry_run ? '次演练成功' : '次写回成功';
+        const summary = j.summary
+          ? `· ${j.summary.total_success||0} ${summaryLabel} · ${j.summary.total_skipped||0} 次跳过 · ${j.summary.resources_interrupted||0} 项中断`
+          : '';
+        const usage = formatJobUsage(j.usage);
+        const statusMap = { 'done': '完成', 'error': '错误', 'running': '运行中', 'pending': '排队', 'stopped': '已停止', 'interrupted': '已中断' };
         div.innerHTML = `
-          <span class="hi-id">#${j.job_id}</span>
-          <span class="hi-info">${langs} · ${limit} ${seo} ${dry} ${summary}</span>
-          <span class="badge ${badgeCls}">${statusMap[j.status] || j.status}</span>
+          <span class="hi-id">#${escHtml(j.job_id)}</span>
+          <span class="hi-info">${escHtml(`${time} · ${domain} · ${types}`)}<br>${escHtml(`${langs} · ${limit} ${seo} ${dry} ${summary}`)}<br>${escHtml(usage)}</span>
+          <span class="badge ${badgeCls}">${escHtml(statusMap[j.status] || j.status)}</span>
         `;
+        const actions = document.createElement('span');
+        actions.className = 'hi-actions';
+
+        const reportButton = document.createElement('button');
+        reportButton.className = 'btn-mini';
+        reportButton.textContent = '报告';
+        reportButton.onclick = () => downloadReport(j.job_id);
+        actions.appendChild(reportButton);
+
+        if (['error', 'stopped', 'interrupted'].includes(j.status)) {
+          const retryButton = document.createElement('button');
+          retryButton.className = 'btn-mini';
+          retryButton.textContent = '续跑';
+          retryButton.onclick = () => retryJob(j.job_id, Boolean(j.config.dry_run));
+          actions.appendChild(retryButton);
+        }
+        div.appendChild(actions);
         list.appendChild(div);
       });
     } catch(e) {}
+  }
+
+  async function downloadReport(jobId) {
+    try {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/report.csv`, {
+        headers: authHeaders()
+      });
+      if (!r.ok) {
+        const err = await r.json();
+        throw new Error(err.detail || '下载失败');
+      }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `translation-report-${jobId}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert('报告下载失败: ' + e.message);
+    }
+  }
+
+  async function retryJob(jobId, dryRun) {
+    const message = dryRun
+      ? '将按原配置重新执行演练任务，不会写回 Shopify。确定继续吗？'
+      : '续跑将按原配置继续写回 Shopify，已完成且有效的译文会自动跳过。确定继续吗？';
+    if (!confirm(message)) return;
+
+    try {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/retry`, {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      if (!r.ok) {
+        const err = await r.json();
+        throw new Error(err.detail || '续跑失败');
+      }
+      const data = await r.json();
+      document.getElementById('logBox').innerHTML = '';
+      document.getElementById('summarySection').style.display = 'none';
+      document.getElementById('progressBar').style.width = '0%';
+      setStatus('running');
+      document.getElementById('btnStart').disabled = true;
+      document.getElementById('btnStop').style.display = 'block';
+      currentJobId = data.job_id;
+      addLog('info', `续跑任务已启动: #${currentJobId}`);
+      subscribeSSE(currentJobId);
+      loadHistory();
+    } catch (e) {
+      alert('续跑失败: ' + e.message);
+    }
   }
 
   // Settings Modal Logic
@@ -776,25 +1079,26 @@
     document.getElementById('settingsModal').style.display = 'flex';
     fetchSettings();
   }
-  
+
   function closeSettingsModal() {
     document.getElementById('settingsModal').style.display = 'none';
   }
-  
+
   async function fetchSettings() {
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     try {
       const r = await fetch('/api/settings', {
         headers: { 'x-admin-key': adminKey }
       });
       if (!r.ok) throw new Error('鉴权失败或请求错误');
       const data = await r.json();
-      
+
       document.getElementById('set_gemini').value = data.GEMINI_API_KEY || '';
       document.getElementById('set_groq').value = data.GROQ_API_KEY || '';
       document.getElementById('set_deepl').value = data.DEEPL_API_KEY || '';
       document.getElementById('set_admin').value = data.ADMIN_KEY || '';
-      
+      maskedAdminKey = data.ADMIN_KEY || '';
+
       // 拉取 DeepL 额度
       fetchDeeplUsage(adminKey);
     } catch(e) {
@@ -802,7 +1106,7 @@
       closeSettingsModal();
     }
   }
-  
+
   async function fetchDeeplUsage(adminKey) {
     const usageDiv = document.getElementById('deepl_usage');
     usageDiv.textContent = '获取字符额度中...';
@@ -811,7 +1115,7 @@
       if (!r.ok) throw new Error('');
       const d = await r.json();
       if (!d.configured) {
-        usageDiv.textContent = '未配置 DeepL 密钥。DeepL 每月提供 50万 免费字符额度。';
+        usageDiv.textContent = '未配置 DeepL 密钥。配置后可使用 DeepL 翻译，额度/计费以服务商为准。';
       } else if (d.error) {
         usageDiv.textContent = '无法获取用量: ' + d.error;
       } else {
@@ -822,21 +1126,20 @@
       usageDiv.textContent = '';
     }
   }
-  
+
   async function saveSettings() {
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     const payload = {
-      admin_key: adminKey,
       GEMINI_API_KEY: document.getElementById('set_gemini').value.trim(),
       GROQ_API_KEY: document.getElementById('set_groq').value.trim(),
       DEEPL_API_KEY: document.getElementById('set_deepl').value.trim(),
       ADMIN_KEY: document.getElementById('set_admin').value.trim(),
     };
-    
+
     try {
       const r = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
       });
       if (!r.ok) {
@@ -845,12 +1148,12 @@
       }
       alert('配置已成功保存！');
       closeSettingsModal();
-      
+
       // 如果改了 Admin Key，更新主界面的输入框
-      if (payload.ADMIN_KEY && !payload.ADMIN_KEY.includes('*')) {
+      if (payload.ADMIN_KEY && payload.ADMIN_KEY !== maskedAdminKey) {
         document.getElementById('inputAdminKey').value = payload.ADMIN_KEY;
       }
-      
+
       // 重新加载店铺状态
       init();
     } catch(e) {
@@ -871,20 +1174,20 @@
   }
 
   async function fetchStoreListUI() {
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     const listDiv = document.getElementById('storeList');
     listDiv.innerHTML = '<div style="color:var(--muted); text-align:center;">Loading...</div>';
     try {
       const r = await fetch('/api/stores', { headers: { 'x-admin-key': adminKey } });
       if (!r.ok) throw new Error();
       const d = await r.json();
-      
+
       listDiv.innerHTML = '';
       if (d.stores.length === 0) {
         listDiv.innerHTML = '<div style="color:gray; text-align:center;">暂无店铺</div>';
         return;
       }
-      
+
       d.stores.forEach(s => {
         const item = document.createElement('div');
         item.style.display = 'flex';
@@ -895,15 +1198,20 @@
         item.style.background = 'var(--surface)';
         item.style.borderRadius = '8px';
         item.style.marginBottom = '8px';
-        
+
         item.innerHTML = `
           <div>
-            <div style="font-weight:600; color:var(--text); font-size:14px;">${s.domain}</div>
-            <div style="font-size:11px; color:var(--muted); margin-top:2px;">Token: ${s.token}</div>
-            <div style="font-size:11px; color:var(--muted);">API: ${s.api_version}</div>
+            <div style="font-weight:600; color:var(--text); font-size:14px;">${escHtml(s.domain)}</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">Token: ${escHtml(s.token)}</div>
+            <div style="font-size:11px; color:var(--muted);">API: ${escHtml(s.api_version)}</div>
           </div>
-          <button class="btn-secondary" style="border-color:var(--red); color:var(--red); padding:4px 8px; font-size:12px;" onclick="deleteStore('${s.domain}')">删除</button>
         `;
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'btn-secondary';
+        deleteButton.style.cssText = 'border-color:var(--red); color:var(--red); padding:4px 8px; font-size:12px;';
+        deleteButton.textContent = '删除';
+        deleteButton.onclick = () => deleteStore(s.domain);
+        item.appendChild(deleteButton);
         listDiv.appendChild(item);
       });
     } catch(e) {
@@ -912,18 +1220,18 @@
   }
 
   async function addStore() {
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     const domain = document.getElementById('new_store_domain').value.trim();
     const token = document.getElementById('new_store_token').value.trim();
-    const api = document.getElementById('new_store_api').value.trim() || '2025-01';
-    
+    const api = document.getElementById('new_store_api').value.trim() || '2026-04';
+
     if (!domain || !token) { alert('Domain 和 Token 必填'); return; }
-    
-    const payload = { admin_key: adminKey, domain: domain, token: token, api_version: api };
+
+    const payload = { domain: domain, token: token, api_version: api };
     try {
       const r = await fetch('/api/stores', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
       });
       if (r.ok) {
@@ -940,7 +1248,7 @@
 
   async function deleteStore(domain) {
     if (!confirm(`确定要删除店铺 ${domain} 吗？`)) return;
-    const adminKey = document.getElementById('inputAdminKey').value.trim() || 'ADMIN_KEY';
+    const adminKey = getAdminKey();
     try {
       const r = await fetch(`/api/stores/${domain}`, {
         method: 'DELETE',

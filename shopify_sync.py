@@ -38,10 +38,10 @@ def build_translatable_resources_query(target_locales: list[str]) -> str:
         # GraphQL 别名不能包含中划线，所以把 pt-BR 转换成 pt_BR
         alias_name = loc.replace("-", "_")
         aliases += f'        {alias_name}: translations(locale: "{loc}") {{ key outdated }}\n'
-        
+
     return f"""
     query GetTranslatableResources($resourceType: TranslatableResourceType!, $after: String) {{
-      translatableResources(resourceType: $resourceType, first: 10, after: $after) {{
+      translatableResources(resourceType: $resourceType, first: {settings.PRODUCTS_PER_PAGE}, after: $after) {{
         edges {{
           node {{
             resourceId
@@ -85,7 +85,7 @@ mutation RegisterTranslations($resourceId: ID!, $translations: [TranslationInput
 
 class ShopifyClient:
     """封装单一店铺的 Shopify GraphQL 客户端"""
-    def __init__(self, domain: str, token: str, api_version: str = "2024-01"):
+    def __init__(self, domain: str, token: str, api_version: str = settings.DEFAULT_SHOPIFY_API_VERSION):
         self.domain = domain
         self.api_url = f"https://{domain}/admin/api/{api_version}/graphql.json"
         self.headers = {
@@ -162,7 +162,7 @@ class ShopifyClient:
             variables = {"resourceType": resource_type}
             if cursor:
                 variables["after"] = cursor
-                
+
             data = self._gql_request(query, variables)
 
             resources = data.get("translatableResources", {})

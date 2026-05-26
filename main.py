@@ -2,11 +2,11 @@
 """
 main.py - 主调度脚本
 用法示例：
-  python main.py --no-seo --limit 2 --dry-run   # 演练测试
-  python main.py --no-seo                        # 纯翻译所有产品
+  python main.py --limit 2 --dry-run            # 演练测试
+  python main.py                                 # 默认纯翻译所有产品
   python main.py --seo --limit 5                 # 翻译+SEO优化5个产品
   python main.py --seo --locales es,fr           # 只翻译指定语言
-  python main.py --no-seo --product-ids 123,456  # 只翻译指定产品
+  python main.py --product-ids 123,456           # 只翻译指定产品
 """
 import argparse
 import logging
@@ -25,11 +25,15 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskPr
 from rich.panel import Panel
 
 from config import settings
-from shopify_sync import get_shop_locales, iter_translatable_products, register_translations
+from config import store_manager
+from shopify_sync import ShopifyClient
 from translator import translate_product_fields
 from seo_optimizer import seo_rewrite_product
 
 console = Console(force_terminal=True)
+SUPPORTED_RESOURCE_TYPES = {
+    "PRODUCT", "COLLECTION", "PAGE", "BLOG", "ARTICLE", "SHOP_POLICY", "MENU"
+}
 
 
 # ─────────────────────────────────────────────
@@ -73,6 +77,8 @@ def parse_args():
         "--no-seo", action="store_true",
         help="Disable SEO rewrite, translation only (faster)",
     )
+    parser.add_argument("--store", type=str, default=None,
+        help="Target store domain (required if multiple stores configured)")
     parser.add_argument("--locales", type=str, default=None,
         help="Target locales, comma-separated, e.g. es,fr,de")
     parser.add_argument("--product-ids", type=str, default=None,
@@ -83,51 +89,73 @@ def parse_args():
         help="Skip SEO rewrite for these product IDs, comma-separated")
     parser.add_argument("--dry-run", action="store_true",
         help="Dry run: translate but do NOT push to Shopify")
+    parser.add_argument("--force-translate", action="store_true",
+        help="Re-translate content even when Shopify already has current translations")
     parser.add_argument("--admin-key", type=str, default=None,
-        help="Admin key for authentication (default: from .env)")
+        help=argparse.SUPPRESS)
+    parser.add_argument("--resource-types", type=str, default="PRODUCT",
+        help="Resource types to translate, comma-separated (e.g. PRODUCT,ARTICLE,PAGE,BLOG)")
     return parser.parse_args()
-
-
-# ─────────────────────────────────────────────
-# 鉴权
-# ─────────────────────────────────────────────
-
-def verify_admin_key(provided_key):
-    key = provided_key or settings.ADMIN_KEY
-    if key != settings.ADMIN_KEY:
-        console.print("[bold red]AUTH FAILED: ADMIN_KEY incorrect[/bold red]")
-        return False
-    return True
 
 
 # ─────────────────────────────────────────────
 # 产品处理
 # ─────────────────────────────────────────────
 
-def process_product(product, target_locales, enable_seo, skip_seo_ids, dry_run):
-    resource_id = product["resourceId"]
-    content_items = product["translatableContent"]
+def process_resource(
+    node,
+    client,
+    target_locales,
+    enable_seo,
+    skip_seo_ids,
+    dry_run,
+    source_locale=None,
+    force_translate=False,
+):
+    resource_id = node["resourceId"]
+    content_items = node["translatableContent"]
     numeric_id = resource_id.split("/")[-1]
-    product_skip_seo = numeric_id in skip_seo_ids
+    resource_skip_seo = numeric_id in skip_seo_ids
 
     stats = {
         "resource_id": resource_id,
         "locales_success": [],
         "locales_failed": [],
+        "locales_skipped": [],
     }
 
     for locale in target_locales:
         try:
-            # Step 1: 翻译
-            translations = translate_product_fields(content_items, locale)
+            if force_translate:
+                items_to_translate = content_items
+            else:
+                existing_translations = node.get(locale.replace("-", "_"), [])
+                items_to_translate = [
+                    item for item in content_items
+                    if not any(
+                        existing.get("key") == item["key"] and not existing.get("outdated")
+                        for existing in existing_translations
+                    )
+                ]
+            if not items_to_translate:
+                stats["locales_skipped"].append(locale)
+                logger.info(f"Skipped current translation: {numeric_id} [{locale}]")
+                continue
+
+            # Step 1: 翻译（带翻译记忆库支持）
+            translations = translate_product_fields(
+                items_to_translate, locale,
+                store_domain=client.domain,
+                source_locale=source_locale
+            )
 
             # Step 2: SEO 重写（可选）
-            if enable_seo and not product_skip_seo:
+            if enable_seo and not resource_skip_seo:
                 translations = seo_rewrite_product(translations, locale)
 
             # Step 3: 写回 Shopify
             if not dry_run:
-                success = register_translations(resource_id, locale, translations)
+                success = client.register_translations(resource_id, locale, translations)
                 if success:
                     stats["locales_success"].append(locale)
                 else:
@@ -148,50 +176,89 @@ def process_product(product, target_locales, enable_seo, skip_seo_ids, dry_run):
 # ─────────────────────────────────────────────
 
 def run(args):
+    # 获取所有店铺
+    stores = store_manager.get_all_stores()
+    if not stores:
+        console.print("[bold red]错误: 没有找到任何店铺配置[/bold red]")
+        sys.exit(1)
+
+    # 选择目标店铺
+    target_store = None
+    if args.store:
+        target_store = next((s for s in stores if s["domain"] == args.store), None)
+        if not target_store:
+            console.print(f"[bold red]错误: 找不到店铺 {args.store}[/bold red]")
+            console.print("可用店铺: " + ", ".join([s["domain"] for s in stores]))
+            sys.exit(1)
+    else:
+        if len(stores) == 1:
+            target_store = stores[0]
+        else:
+            console.print("[bold red]错误: 有多个店铺配置，请使用 --store 参数指定[/bold red]")
+            console.print("可用店铺: " + ", ".join([s["domain"] for s in stores]))
+            sys.exit(1)
+
     # 启动信息
     console.print(Panel.fit(
         "[bold cyan]Shopify AI Translation Engine[/bold cyan]\n"
-        f"Store: [green]{settings.SHOPIFY_STORE_DOMAIN}[/green] | "
-        f"API: [green]{settings.SHOPIFY_API_VERSION}[/green]",
+        f"Store: [green]{target_store['domain']}[/green] | "
+        f"API: [green]{target_store['api_version']}[/green]",
         border_style="cyan",
     ))
 
     settings.validate()
 
-    # SEO 开关
-    if args.seo:
-        enable_seo = True
-    elif args.no_seo:
-        enable_seo = False
-    else:
-        enable_seo = settings.ENABLE_SEO_REWRITE
+    # CLI 默认仅翻译；SEO 必须显式通过 --seo 启用，以免意外调用外部 AI。
+    enable_seo = args.seo
+    if enable_seo and not (settings.GEMINI_API_KEY or settings.GROQ_API_KEY):
+        console.print("[bold red]错误: 使用 --seo 前请先配置 Gemini 或 Groq API Key[/bold red]")
+        return 1
 
-    seo_status = "[bold green]ON (Gemini SEO Rewrite)[/bold green]" if enable_seo else "[yellow]OFF (Translation Only)[/yellow]"
+    seo_status = "[bold green]ON (AI SEO Rewrite)[/bold green]" if enable_seo else "[yellow]OFF (Translation Only)[/yellow]"
     console.print(f"SEO Rewrite: {seo_status}")
     if args.dry_run:
         console.print("[bold yellow]DRY RUN mode: will NOT write to Shopify[/bold yellow]")
 
+    # 初始化 ShopifyClient
+    client = ShopifyClient(
+        domain=target_store["domain"],
+        token=target_store["token"],
+        api_version=target_store["api_version"]
+    )
+
     # 获取语言
     console.print("\nFetching store locales from Shopify...")
-    source_locale, all_target_locales = get_shop_locales()
+    source_locale, all_target_locales = client.get_shop_locales()
+    all_target_locales_keys = list(all_target_locales.keys())
 
     if args.locales:
         requested = set(args.locales.split(","))
-        target_locales = [l for l in all_target_locales if l in requested]
+        target_locales = [l for l in all_target_locales_keys if l in requested]
         if not target_locales:
             console.print(f"[red]ERROR: Locale(s) {requested} not found in store[/red]")
             sys.exit(1)
     else:
-        target_locales = all_target_locales
+        target_locales = all_target_locales_keys
 
     console.print(f"Translating into [bold]{len(target_locales)}[/bold] languages: {', '.join(target_locales)}\n")
 
     # 过滤参数
-    filter_product_ids = set(args.product_ids.split(",")) if args.product_ids else set()
+    filter_ids = set(args.product_ids.split(",")) if args.product_ids else set()
     skip_seo_ids = set(args.skip_seo_ids.split(",")) if args.skip_seo_ids else set()
+    resource_types = list(dict.fromkeys(
+        value.strip().upper()
+        for value in (args.resource_types or "PRODUCT").split(",")
+        if value.strip()
+    ))
+    unsupported_types = sorted(set(resource_types) - SUPPORTED_RESOURCE_TYPES)
+    if not resource_types or unsupported_types:
+        detail = ", ".join(unsupported_types) if unsupported_types else "空列表"
+        console.print(f"[bold red]错误: 不支持的翻译内容类型: {detail}[/bold red]")
+        return 1
 
     total_success = 0
     total_failed = 0
+    total_skipped = 0
     processed = 0
     start_time = time.time()
 
@@ -202,41 +269,49 @@ def run(args):
         TaskProgressColumn(),
         console=console,
     ) as progress:
-        task = progress.add_task("Processing products...", total=args.limit)
+        task = progress.add_task("Processing resources...", total=args.limit)
 
-        for product in iter_translatable_products():
-            resource_id = product["resourceId"]
-            numeric_id = resource_id.split("/")[-1]
+        for res_type in resource_types:
+            console.print(f"\n--- 处理资源类型: {res_type} ---")
+            for node in client.iter_translatable_resources(res_type, target_locales):
+                resource_id = node["resourceId"]
+                numeric_id = resource_id.split("/")[-1]
 
-            if filter_product_ids and numeric_id not in filter_product_ids:
-                continue
+                if filter_ids and numeric_id not in filter_ids:
+                    continue
 
-            progress.update(task, description=f"Product {numeric_id} ({processed + 1})")
-            logger.info(f"\n--- Product {numeric_id} ({processed + 1}) ---")
+                progress.update(task, description=f"{res_type} {numeric_id} ({processed + 1})")
+                logger.info(f"\n--- {res_type} {numeric_id} ({processed + 1}) ---")
 
-            stats = process_product(
-                product, target_locales, enable_seo, skip_seo_ids, args.dry_run
-            )
+                stats = process_resource(
+                    node, client, target_locales, enable_seo, skip_seo_ids, args.dry_run,
+                    source_locale=source_locale,
+                    force_translate=args.force_translate,
+                )
 
-            total_success += len(stats["locales_success"])
-            total_failed += len(stats["locales_failed"])
-            processed += 1
+                total_success += len(stats["locales_success"])
+                total_failed += len(stats["locales_failed"])
+                total_skipped += len(stats["locales_skipped"])
+                processed += 1
+                progress.advance(task)
+
+                if args.limit and processed >= args.limit:
+                    console.print(f"\n[yellow]Reached --limit {args.limit}, stopping.[/yellow]")
+                    break
 
             if args.limit and processed >= args.limit:
-                console.print(f"\n[yellow]Reached --limit {args.limit}, stopping.[/yellow]")
                 break
-
-            progress.advance(task)
 
     # 汇总报告
     elapsed = time.time() - start_time
     table = Table(title="Run Summary", border_style="cyan")
     table.add_column("Metric", style="bold")
     table.add_column("Value", style="green")
-    table.add_row("Products Processed", str(processed))
+    table.add_row("Resources Processed", str(processed))
     table.add_row("Target Languages", str(len(target_locales)))
     table.add_row("Successful", str(total_success))
     table.add_row("Failed", f"[red]{total_failed}[/red]" if total_failed else "0")
+    table.add_row("Skipped Current", str(total_skipped))
     table.add_row("SEO Rewrite", "ON" if enable_seo else "OFF")
     table.add_row("Dry Run", "YES" if args.dry_run else "NO")
     table.add_row("Elapsed", f"{elapsed:.1f}s")
@@ -246,6 +321,7 @@ def run(args):
         console.print(f"\n[yellow]WARNING: {total_failed} failure(s). Check logs/ for details.[/yellow]")
     else:
         console.print("\n[bold green]All done![/bold green]")
+    return 1 if total_failed else 0
 
 
 # ─────────────────────────────────────────────
@@ -256,7 +332,4 @@ if __name__ == "__main__":
     args = parse_args()
     setup_logging(settings.LOG_LEVEL)
 
-    if not verify_admin_key(args.admin_key):
-        sys.exit(1)
-
-    run(args)
+    sys.exit(run(args))

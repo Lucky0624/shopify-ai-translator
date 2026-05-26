@@ -1,6 +1,6 @@
 """
 seo_optimizer.py — SEO 与营销重写模块
-使用 Gemini 2.0 Flash（免费 API）对翻译后内容进行 SEO 优化重写：
+使用 Gemini 3.5 Flash 对翻译后内容进行 SEO 优化重写：
   - 强制将长尾词替换为目标市场高搜索量行业大词
   - Meta Title ≤ 60 字符，Meta Description ≤ 160 字符
   - 保留 HTML 结构（body_html 字段）
@@ -14,6 +14,7 @@ from typing import Optional
 
 from config import settings
 from utils.stats_tracker import add_usage
+from utils.ai_rate_limiter import gemini_limiter, groq_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -76,26 +77,38 @@ LOCALE_TO_LANGUAGE = {
 
 def _rewrite_via_gemini(prompt: str) -> str:
     """
-    引擎1：Google Gemini 2.0 Flash（免费 API）
-    15 RPM，100万 TPM/天
+    引擎1：Google Gemini 3.5 Flash（Google Gen AI SDK）
+    15 RPM，1M TPM/天
     """
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types
 
     if not settings.GEMINI_API_KEY:
         raise ValueError("GEMINI_API_KEY 未配置")
 
-    genai.configure(api_key=settings.GEMINI_API_KEY)
-    model = genai.GenerativeModel("gemini-2.0-flash")
+    gemini_limiter.wait()
 
-    response = model.generate_content(
-        prompt,
-        generation_config=genai.types.GenerationConfig(
-            temperature=0.7,
-            max_output_tokens=512,
-        ),
-    )
-    add_usage("gemini_requests", 1)
-    return response.text.strip()
+    def generate() -> str:
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model="gemini-3.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                max_output_tokens=512,
+                thinking_config=types.ThinkingConfig(thinking_level="low"),
+            ),
+        )
+        add_usage("gemini_requests", 1)
+        return response.text.strip()
+
+    try:
+        return generate()
+    except Exception as e:
+        err_str = str(e).lower()
+        if "429" in err_str or "resource_exhausted" in err_str or "rate" in err_str:
+            gemini_limiter.handle_429()
+            return generate()
+        raise
 
 
 def _rewrite_via_groq(prompt: str) -> str:
@@ -108,15 +121,32 @@ def _rewrite_via_groq(prompt: str) -> str:
     if not settings.GROQ_API_KEY:
         raise ValueError("GROQ_API_KEY 未配置")
 
-    client = Groq(api_key=settings.GROQ_API_KEY)
-    completion = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.7,
-        max_tokens=512,
-    )
-    add_usage("groq_requests", 1)
-    return completion.choices[0].message.content.strip()
+    groq_limiter.wait()
+
+    try:
+        client = Groq(api_key=settings.GROQ_API_KEY)
+        completion = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7,
+            max_tokens=512,
+        )
+        add_usage("groq_requests", 1)
+        return completion.choices[0].message.content.strip()
+    except Exception as e:
+        err_str = str(e).lower()
+        if "429" in err_str or "rate_limit" in err_str:
+            groq_limiter.handle_429()
+            client = Groq(api_key=settings.GROQ_API_KEY)
+            completion = client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.7,
+                max_tokens=512,
+            )
+            add_usage("groq_requests", 1)
+            return completion.choices[0].message.content.strip()
+        raise
 
 
 def _rewrite_with_fallback(prompt: str) -> Optional[str]:
@@ -124,7 +154,7 @@ def _rewrite_with_fallback(prompt: str) -> Optional[str]:
     engines = []
 
     if settings.GEMINI_API_KEY:
-        engines.append(("Gemini 2.0 Flash", _rewrite_via_gemini))
+        engines.append(("Gemini 3.5 Flash", _rewrite_via_gemini))
     if settings.GROQ_API_KEY:
         engines.append(("Groq Llama 3.3", _rewrite_via_groq))
 
@@ -155,7 +185,7 @@ def seo_rewrite_field(
 ) -> str:
     """
     对单个字段进行 SEO 重写
-    
+
     :param field_key: 字段名（title/meta_title/meta_description/body_html）
     :param translated_text: 已翻译的文本
     :param target_locale: 目标语言 locale
@@ -195,7 +225,7 @@ def seo_rewrite_product(
 ) -> dict[str, tuple[str, str]]:
     """
     对产品所有字段进行 SEO 重写
-    
+
     :param translations: {key: (translated_value, digest)} 翻译结果
     :param target_locale: 目标语言
     :param enable_body_seo: 是否对 body_html 也做 SEO 重写（默认关闭）
@@ -213,8 +243,7 @@ def seo_rewrite_product(
             logger.debug(f"  SEO 重写: {key} [{target_locale}]")
             rewritten_value = seo_rewrite_field(key, value, target_locale)
             rewritten[key] = (rewritten_value, digest)
-            # Gemini 免费版 15 RPM，每次重写后短暂延迟
-            time.sleep(4.5)
+            # 不再需要硬编码延迟，因为我们使用了智能速率限制器
         else:
             rewritten[key] = (value, digest)
 
