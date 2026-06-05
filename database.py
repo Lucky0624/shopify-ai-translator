@@ -16,6 +16,7 @@ JOB_USAGE_METRICS = (
     "mymemory_words",
     "gemini_requests",
     "groq_requests",
+    "openai_requests",
 )
 
 

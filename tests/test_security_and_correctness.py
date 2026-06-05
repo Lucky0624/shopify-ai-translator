@@ -32,6 +32,8 @@ class IsolatedProcessTestCase(unittest.TestCase):
                 cwd=tmp,
                 env=env,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 capture_output=True,
                 check=False,
             )
@@ -476,6 +478,152 @@ class JobReliabilityTests(IsolatedProcessTestCase):
             """
         )
 
+    def test_failure_reasons_are_persisted_for_translation_and_shopify_errors(self):
+        self.run_script(
+            f"""
+            import asyncio
+            import sys
+            sys._MEIPASS = {str(ROOT)!r}
+            import app
+            import engine
+            from database import db
+
+            class FakeClient:
+                def __init__(self, domain, token, api_version):
+                    self.domain = domain
+                    self.last_error = None
+                def get_shop_locales(self):
+                    return "en", {{"fr": "French"}}
+                def iter_translatable_resources(self, resource_type, locales):
+                    yield {{
+                        "resourceId": "gid://shopify/Product/failure",
+                        "handle": "demo",
+                        "translatableContent": [
+                            {{"key": "title", "value": "Title", "digest": "digest"}}
+                        ],
+                        "fr": [],
+                    }}
+                def register_translations(self, resource_id, locale, translations):
+                    self.last_error = "translations.0.translatableContentDigest: digest is stale"
+                    return False
+
+            def fail_translation(*args, **kwargs):
+                raise engine.TranslationUnavailableError(
+                    "[fr] 所有翻译引擎均失败。Google Translate: timeout; MyMemory: quota",
+                    attempts=[
+                        {{"engine": "Google Translate", "error": "timeout"}},
+                        {{"engine": "MyMemory", "error": "quota"}},
+                    ],
+                    field="title",
+                )
+
+            engine.ShopifyClient = FakeClient
+            engine.translate_product_fields = fail_translation
+            translation_job = engine.TranslationJob("job-translate-fail", {{
+                "store_domain": "demo.myshopify.com",
+                "store_token": "secret",
+                "locales": ["fr"],
+                "resource_types": ["PRODUCT"],
+            }})
+            events = []
+            translation_job._execute(events.append)
+            summary = db.get_job("job-translate-fail")["summary"]
+            assert summary["total_failed"] == 1
+            assert summary["failure_reasons"]["翻译引擎不可用"] == 1
+            product_done = next(event for event in events if event["type"] == "product_done")
+            detail = product_done["failure_details"][0]
+            assert detail["field"] == "title"
+            assert detail["attempts"][0]["engine"] == "Google Translate"
+
+            engine.translate_product_fields = lambda *args, **kwargs: {{
+                "title": ("Bonjour", "digest")
+            }}
+            write_job = engine.TranslationJob("job-write-fail", {{
+                "store_domain": "demo.myshopify.com",
+                "store_token": "secret",
+                "locales": ["fr"],
+                "resource_types": ["PRODUCT"],
+            }})
+            write_job._execute()
+            write_summary = db.get_job("job-write-fail")["summary"]
+            assert write_summary["failure_reasons"]["内容摘要过期"] == 1
+
+            report = asyncio.run(app.download_job_report("job-translate-fail", True)).body.decode("utf-8-sig")
+            assert "失败原因汇总,翻译引擎不可用: 1" in report
+            assert "Google Translate: timeout" in report
+            """
+        )
+
+    def test_openai_seo_rewrite_uses_glossary_and_tracks_usage(self):
+        self.run_script(
+            """
+            import sys
+            import types
+            from types import SimpleNamespace
+
+            import seo_glossary
+            import seo_optimizer
+            from utils.stats_tracker import get_all_usage
+
+            seo_glossary.save_term({
+                "term": "wireless charger",
+                "locale": "en",
+                "resource_type": "PRODUCT",
+                "term_type": "core",
+            })
+            seo_glossary.save_term({
+                "term": "DemoBrand",
+                "locale": "ALL",
+                "resource_type": "PRODUCT",
+                "term_type": "brand",
+            })
+            seo_glossary.save_term({
+                "term": "cheap",
+                "locale": "en",
+                "resource_type": "PRODUCT",
+                "term_type": "forbidden",
+            })
+
+            captured = {}
+
+            class FakeResponses:
+                def create(self, **kwargs):
+                    captured["model"] = kwargs["model"]
+                    captured["prompt"] = kwargs["input"][1]["content"]
+                    return SimpleNamespace(output_text="DemoBrand wireless charger")
+
+            class FakeOpenAI:
+                def __init__(self, api_key):
+                    captured["api_key"] = api_key
+                    self.responses = FakeResponses()
+
+            fake_openai = types.ModuleType("openai")
+            fake_openai.OpenAI = FakeOpenAI
+            sys.modules["openai"] = fake_openai
+
+            seo_optimizer.settings.OPENAI_API_KEY = "sk-test"
+            seo_optimizer.settings.OPENAI_MODEL = "gpt-test"
+            seo_optimizer.settings.SEO_AI_PROVIDER = "openai"
+            seo_optimizer.settings.GEMINI_API_KEY = ""
+            seo_optimizer.settings.GROQ_API_KEY = ""
+
+            rewritten, metadata = seo_optimizer.seo_rewrite_product(
+                {"title": ("Phone charger", "digest")},
+                "en",
+                resource_type="PRODUCT",
+                return_metadata=True,
+            )
+
+            assert rewritten["title"][0] == "DemoBrand wireless charger"
+            assert captured["model"] == "gpt-test"
+            assert "wireless charger" in captured["prompt"]
+            assert "禁用词: cheap" in captured["prompt"]
+            used = {term["term"] for term in metadata["used_terms"]}
+            assert used == {"wireless charger", "DemoBrand"}
+            assert get_all_usage()["openai_requests"] == 1
+            """
+        )
+
 
 class CliBehaviorTests(IsolatedProcessTestCase):
     def test_cli_defaults_to_translation_only_and_skips_current_translations(self):
@@ -594,6 +742,104 @@ class DeliveryWorkflowTests(IsolatedProcessTestCase):
             assert resumed.config["store_token"] == "in-memory-token"
             assert resumed.config["locales"] == ["fr"]
             assert result["status"] == "started"
+            """
+        )
+
+    def test_analysis_and_export_variants_are_structured(self):
+        self.run_script(
+            f"""
+            import asyncio
+            import sys
+            sys._MEIPASS = {str(ROOT)!r}
+            import app
+
+            failure = {{
+                "stage": "translation",
+                "stage_label": "翻译引擎",
+                "category": "翻译引擎不可用",
+                "reason": "Google Translate: timeout",
+                "advice": "稍后重试",
+                "resource_type": "PRODUCT",
+                "product_id": "123",
+                "handle": "blue-shirt",
+                "locale": "de",
+                "field": "title",
+                "attempts": [{{"engine": "Google Translate", "error": "timeout"}}],
+            }}
+
+            app.db.create_job("visual-one", "demo.myshopify.com", {{
+                "store_domain": "demo.myshopify.com",
+                "locales": ["fr", "de"],
+                "resource_types": ["PRODUCT"],
+                "dry_run": False,
+            }})
+            app.db.add_log("visual-one", "log", "de failed", {{
+                "resource_type": "PRODUCT",
+                "product_id": "123",
+                "locale": "de",
+                "failure": failure,
+            }})
+            app.db.add_log("visual-one", "product_done", "done", {{
+                "resource_type": "PRODUCT",
+                "product_id": "123",
+                "handle": "blue-shirt",
+                "domain": "demo.myshopify.com",
+                "dry_run": False,
+                "success": ["fr"],
+                "failed": ["de"],
+                "skipped": ["it"],
+                "interrupted": [],
+                "failure_details": [failure],
+            }})
+            app.db.add_log("visual-one", "log", "SEO term used", {{
+                "resource_type": "PRODUCT",
+                "product_id": "123",
+                "locale": "fr",
+                "seo_terms_used": [{{"term": "wireless charger", "term_type": "core"}}],
+            }})
+            app.db.update_job_status("visual-one", "done", summary={{
+                "products_processed": 1,
+                "total_success": 1,
+                "total_failed": 1,
+                "total_skipped": 1,
+                "resources_interrupted": 0,
+                "failure_reasons": {{"翻译引擎不可用": 1}},
+                "seo_terms_used": {{"wireless charger": 1}},
+            }})
+            app.db.add_job_usage("visual-one", "google_chars", 120)
+            app.db.add_job_usage("visual-one", "deepl_chars", 30)
+            app.db.add_job_usage("visual-one", "mymemory_words", 5)
+            app.db.add_job_usage("visual-one", "gemini_requests", 2)
+            app.db.add_job_usage("visual-one", "openai_requests", 1)
+
+            analysis = asyncio.run(app.get_job_analysis("visual-one", True))
+            assert analysis["totals"]["translation_chars"] == 150
+            assert analysis["totals"]["ai_requests"] == 3
+            assert analysis["status_counts"]["success"] == 1
+            assert analysis["status_counts"]["failed"] == 1
+            assert analysis["status_counts"]["skipped"] == 1
+            assert len(analysis["failure_details"]) == 1
+            assert analysis["seo_terms_used"]["wireless charger"] == 2
+            assert analysis["locale_breakdown"][0]["locale"] == "de"
+
+            full = asyncio.run(app.download_job_report("visual-one", True)).body.decode("utf-8-sig")
+            assert "语言维度汇总" in full
+            assert "成功/失败/跳过明细" in full
+            assert "https://demo.myshopify.com/fr/products/blue-shirt" in full
+            assert "OpenAI SEO 请求数,1" in full
+            assert "本次使用 SEO 词,wireless charger: 2" in full
+
+            failures = asyncio.run(app.download_failure_report("visual-one", True)).body.decode("utf-8-sig")
+            assert "失败清单" in failures
+            assert "翻译引擎不可用" in failures
+            assert "Google Translate: timeout" in failures
+
+            delivery = asyncio.run(app.download_delivery_report("visual-one", True)).body.decode("utf-8-sig")
+            assert "客户交付报告" in delivery
+            assert "已交付" in delivery
+            assert "未交付，需复核后续跑" in delivery
+            assert "使用 SEO 词,wireless charger: 2" in delivery
+            assert "Google Translate: timeout" not in delivery
             """
         )
 

@@ -73,3 +73,4 @@ class AIRateLimiter:
 gemini_limiter = AIRateLimiter(requests_per_minute=15, name="Gemini")
 groq_limiter = AIRateLimiter(requests_per_minute=100, requests_per_day=14400, name="Groq")
 deepl_limiter = AIRateLimiter(requests_per_minute=60, name="DeepL")
+openai_limiter = AIRateLimiter(requests_per_minute=30, name="OpenAI")

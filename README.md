@@ -7,7 +7,7 @@
 - Python 3.10+（[下载](https://www.python.org/downloads/)）
 - Shopify Admin API Access Token
 - Web 控制面板首次打开时创建的管理密码（至少 8 位）
-- （可选）Gemini API Key：[Google AI Studio](https://aistudio.google.com/apikey) — SEO 重写需要，额度与计费以官方控制台为准
+- （可选）OpenAI / Gemini / Groq API Key — SEO 重写需要，额度与计费以各服务商控制台为准
 
 ---
 
@@ -28,6 +28,9 @@ python -m venv .venv
 ```env
 SHOPIFY_API_VERSION=2026-04
 GEMINI_API_KEY=你的可选GeminiKey
+OPENAI_API_KEY=你的可选OpenAIKey
+OPENAI_MODEL=gpt-5.2
+SEO_AI_PROVIDER=auto
 ENABLE_SEO_REWRITE=false
 ```
 
@@ -80,7 +83,8 @@ ENABLE_SEO_REWRITE=false
 ├── translation_memory.py ← 翻译记忆库
 ├── shopify_sync.py       ← Shopify GraphQL 读写
 ├── translator.py         ← 翻译引擎（Google/DeepL/MyMemory）
-├── seo_optimizer.py      ← SEO 重写（Gemini/Groq）
+├── seo_optimizer.py      ← SEO 重写（OpenAI/Gemini/Groq + SEO词库）
+├── seo_glossary.py       ← SEO 词库（本机 JSON）
 ├── config/
 │   └── settings.py       ← 全局配置
 ├── utils/
@@ -104,8 +108,10 @@ ENABLE_SEO_REWRITE=false
 |------|------|------|
 | **翻译（主力）** | Google Translate (`deep-translator`) | 无需项目 API Key，可用性受第三方服务影响 |
 | **翻译（可选）** | DeepL API | 填写 `DEEPL_API_KEY` 后优先使用，额度以账户计划为准 |
-| **SEO 重写（主力）** | Gemini 3.5 Flash (`google-genai`) | 稳定模型；参阅 [模型文档](https://ai.google.dev/gemini-api/docs/whats-new-gemini-3.5) 与 [定价](https://ai.google.dev/gemini-api/docs/pricing) |
-| **SEO 重写（备用）** | Groq Llama 3.3 | 额度与限制以 [Groq 控制台](https://console.groq.com) 为准 |
+| **SEO 重写（推荐）** | OpenAI Responses API (`openai`) | 填写 `OPENAI_API_KEY` 后可用；`OPENAI_MODEL` 默认 `gpt-5.2`，可在面板修改 |
+| **SEO 重写（备用）** | Gemini 3.5 Flash (`google-genai`) | 填写 `GEMINI_API_KEY` 后可用；额度与计费以 Google 控制台为准 |
+| **SEO 重写（备用）** | Groq Llama 3.3 | 填写 `GROQ_API_KEY` 后可用；额度与限制以 Groq 控制台为准 |
+| **SEO 词库** | 本机 `data/seo_glossary.json` | 面板可维护核心词、品牌词、修饰词、禁用词；SEO 重写会优先参考词库 |
 
 ---
 
@@ -132,7 +138,11 @@ A: 默认使用 Google Translate，如需更高质量可在 `.env` 中填入 `DE
 
 **Q: SEO 重写很慢或产生费用？**
 
-A: 当前使用 Gemini 3.5 Flash；其延迟、额度和价格可能调整，请以 Google AI Studio/API 控制台及官方定价页为准。
+A: 可在系统配置中选择 `auto/openai/gemini/groq`。`auto` 会按 OpenAI → Gemini → Groq 的顺序尝试。延迟、额度和价格以对应服务商控制台为准。
+
+**Q: SEO 词库有什么用？**
+
+A: 在面板的“SEO 词库”中维护目标市场核心词、品牌词、修饰词和禁用词。启用 SEO 重写后，AI 会优先使用词库中的可用词，并避免禁用词；任务报告会记录本次实际使用的 SEO 词。
 
 **Q: 某个语言翻译失败？**
 

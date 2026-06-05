@@ -17,6 +17,9 @@ lxml>=5.0.0
 # Google Gemini（SEO 重写，官方 Google Gen AI SDK）
 google-genai>=1.0.0
 
+# OpenAI（SEO 重写，可选）
+openai>=2.0.0
+
 # Groq（SEO 重写备用，免费 API）
 groq>=0.11.0
 

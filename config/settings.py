@@ -20,6 +20,9 @@ DEFAULT_SHOPIFY_API_VERSION: str = "2026-04"
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 DEEPL_API_KEY: str = os.getenv("DEEPL_API_KEY", "")
+OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-5.2")
+SEO_AI_PROVIDER: str = os.getenv("SEO_AI_PROVIDER", "auto").lower()
 
 # ---------- 管理员鉴权 ----------
 ADMIN_KEY: str = os.getenv("ADMIN_KEY", "")
@@ -79,7 +82,8 @@ def update_env(updates: dict):
 
     # 更新当前模块的全局变量
     global SHOPIFY_STORE_DOMAIN, SHOPIFY_ACCESS_TOKEN, SHOPIFY_API_VERSION
-    global GEMINI_API_KEY, GROQ_API_KEY, DEEPL_API_KEY, ADMIN_KEY, CREDENTIAL_ENCRYPTION_KEY
+    global GEMINI_API_KEY, GROQ_API_KEY, DEEPL_API_KEY, OPENAI_API_KEY, OPENAI_MODEL
+    global SEO_AI_PROVIDER, ADMIN_KEY, CREDENTIAL_ENCRYPTION_KEY
 
     SHOPIFY_STORE_DOMAIN = os.getenv("SHOPIFY_STORE_DOMAIN", "")
     SHOPIFY_ACCESS_TOKEN = os.getenv("SHOPIFY_ACCESS_TOKEN", "")
@@ -87,5 +91,8 @@ def update_env(updates: dict):
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
     DEEPL_API_KEY = os.getenv("DEEPL_API_KEY", "")
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.2")
+    SEO_AI_PROVIDER = os.getenv("SEO_AI_PROVIDER", "auto").lower()
     ADMIN_KEY = os.getenv("ADMIN_KEY", "")
     CREDENTIAL_ENCRYPTION_KEY = os.getenv("CREDENTIAL_ENCRYPTION_KEY", "")

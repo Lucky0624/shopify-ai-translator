@@ -27,6 +27,17 @@ logger = logging.getLogger(__name__)
 class TranslationUnavailableError(RuntimeError):
     """Raised when no translation provider can produce usable output."""
 
+    def __init__(self, message: str, *, attempts: Optional[list[dict]] = None, field: Optional[str] = None):
+        super().__init__(message)
+        self.attempts = attempts or []
+        self.field = field
+
+
+def _short_error(error: Exception, limit: int = 240) -> str:
+    message = str(error) or error.__class__.__name__
+    message = " ".join(message.split())
+    return message[:limit] + ("..." if len(message) > limit else "")
+
 # deep-translator 支持的 Google 语言代码映射
 # 部分语言代码与 Shopify 不同，需要转换
 LOCALE_MAP = {
@@ -285,16 +296,25 @@ def translate_texts(
         ),
     ))
 
+    attempts = []
     for engine_name, engine_fn in engines:
         try:
             logger.debug(f"[{target_locale}] 使用 {engine_name} 翻译 {len(texts)} 段文本")
             return engine_fn(texts, target_locale)
         except Exception as e:
+            error_message = _short_error(e)
+            attempts.append({"engine": engine_name, "error": error_message})
             logger.warning(f"[{target_locale}] {engine_name} 失败: {e}，尝试下一个引擎...")
             time.sleep(1)
 
     logger.error(f"[{target_locale}] 所有翻译引擎均失败")
-    raise TranslationUnavailableError(f"[{target_locale}] 所有翻译引擎均失败")
+    details = "; ".join(
+        f"{attempt['engine']}: {attempt['error']}" for attempt in attempts
+    )
+    raise TranslationUnavailableError(
+        f"[{target_locale}] 所有翻译引擎均失败。{details}",
+        attempts=attempts,
+    )
 
 
 def translate_field(
@@ -396,10 +416,18 @@ def translate_product_fields(
 
             results[key] = (translated, digest)
             logger.debug(f"  [{target_locale}] {key}: 翻译完成")
+        except TranslationUnavailableError as e:
+            logger.error(f"  [{target_locale}] {key}: 翻译失败 - {e}")
+            raise TranslationUnavailableError(
+                f"[{target_locale}] 字段 {key} 翻译失败: {e}",
+                attempts=e.attempts,
+                field=key,
+            ) from e
         except Exception as e:
             logger.error(f"  [{target_locale}] {key}: 翻译失败 - {e}")
             raise TranslationUnavailableError(
-                f"[{target_locale}] 字段 {key} 翻译失败"
+                f"[{target_locale}] 字段 {key} 翻译失败: {_short_error(e)}",
+                field=key,
             ) from e
 
     if tm_hits + tm_misses > 0:

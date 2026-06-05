@@ -92,6 +92,7 @@ class ShopifyClient:
             "Content-Type": "application/json",
             "X-Shopify-Access-Token": token,
         }
+        self.last_error = None
 
     def _gql_request(self, query: str, variables: dict = None) -> dict:
         """执行 GraphQL 请求（带限流控制和错误处理）"""
@@ -214,8 +215,13 @@ class ShopifyClient:
         user_errors = result.get("userErrors", [])
 
         if user_errors:
+            self.last_error = "; ".join(
+                f"{err.get('field') or 'translation'}: {err.get('message') or err}"
+                for err in user_errors
+            )
             for err in user_errors:
                 logger.error(f"[{self.domain}] 推送错误 [{locale}] {resource_id}: {err}")
             return False
 
+        self.last_error = None
         return True

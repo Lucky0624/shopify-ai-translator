@@ -210,8 +210,8 @@ def run(args):
 
     # CLI 默认仅翻译；SEO 必须显式通过 --seo 启用，以免意外调用外部 AI。
     enable_seo = args.seo
-    if enable_seo and not (settings.GEMINI_API_KEY or settings.GROQ_API_KEY):
-        console.print("[bold red]错误: 使用 --seo 前请先配置 Gemini 或 Groq API Key[/bold red]")
+    if enable_seo and not (settings.OPENAI_API_KEY or settings.GEMINI_API_KEY or settings.GROQ_API_KEY):
+        console.print("[bold red]错误: 使用 --seo 前请先配置 OpenAI、Gemini 或 Groq API Key[/bold red]")
         return 1
 
     seo_status = "[bold green]ON (AI SEO Rewrite)[/bold green]" if enable_seo else "[yellow]OFF (Translation Only)[/yellow]"

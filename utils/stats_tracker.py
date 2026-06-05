@@ -20,7 +20,8 @@ def _load_stats() -> dict:
             "deepl_chars": 0,
             "mymemory_words": 0,
             "gemini_requests": 0,
-            "groq_requests": 0
+            "groq_requests": 0,
+            "openai_requests": 0
         }
     try:
         with open(STATS_FILE, "r", encoding="utf-8") as f:
@@ -49,7 +50,8 @@ def unbind_job_usage(token: Token) -> None:
 def add_usage(engine: str, amount: int):
     """
     累加各个引擎的消耗
-    engine: 'google_chars', 'deepl_chars', 'mymemory_words', 'gemini_requests', 'groq_requests'
+    engine: 'google_chars', 'deepl_chars', 'mymemory_words',
+            'gemini_requests', 'groq_requests', 'openai_requests'
     """
     if amount <= 0:
         return

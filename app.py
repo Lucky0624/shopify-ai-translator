@@ -18,6 +18,7 @@ import socket
 import urllib.request
 import urllib.error
 import webbrowser
+from collections import Counter, defaultdict
 from typing import Optional
 
 # 强制 UTF-8；windowed 打包模式下为依赖库提供空输出流。
@@ -46,6 +47,7 @@ from config import store_manager
 from shopify_sync import ShopifyClient
 from engine import TranslationJob
 from database import db
+import seo_glossary
 import translation_memory as tm
 
 def get_resource_path(relative_path):
@@ -206,8 +208,10 @@ async def store_info(domain: str = Query(None), _: bool = Depends(verify_key)):
             "target_locales": target_locales,
             "seo_default": settings.ENABLE_SEO_REWRITE,
             "admin_key_set": settings.has_valid_admin_key(),
+            "openai_key_set": bool(settings.OPENAI_API_KEY),
             "gemini_key_set": bool(settings.GEMINI_API_KEY),
             "groq_key_set": bool(settings.GROQ_API_KEY),
+            "seo_ai_provider": settings.SEO_AI_PROVIDER,
         }
     except Exception as e:
         logger.error(f"Store Info Error: {e}")
@@ -239,6 +243,9 @@ class JobConfig(BaseModel):
 class SettingsUpdate(BaseModel):
     SHOPIFY_STORE_DOMAIN: Optional[str] = None
     SHOPIFY_ACCESS_TOKEN: Optional[str] = None
+    OPENAI_API_KEY: Optional[str] = None
+    OPENAI_MODEL: Optional[str] = None
+    SEO_AI_PROVIDER: Optional[str] = None
     GEMINI_API_KEY: Optional[str] = None
     GROQ_API_KEY: Optional[str] = None
     DEEPL_API_KEY: Optional[str] = None
@@ -247,6 +254,17 @@ class SettingsUpdate(BaseModel):
 
 class AdminKeySetup(BaseModel):
     admin_key: str
+
+
+class SeoGlossaryTerm(BaseModel):
+    id: Optional[str] = None
+    term: str
+    locale: str = "ALL"
+    resource_type: str = "ALL"
+    term_type: str = "core"
+    priority: int = 50
+    notes: str = ""
+    enabled: bool = True
 
 
 def mask_secret(value: str) -> str:
@@ -286,6 +304,9 @@ async def get_settings(_: bool = Depends(verify_key)):
     return {
         "SHOPIFY_STORE_DOMAIN": settings.SHOPIFY_STORE_DOMAIN,
         "SHOPIFY_ACCESS_TOKEN": mask_secret(settings.SHOPIFY_ACCESS_TOKEN),
+        "OPENAI_API_KEY": mask_secret(settings.OPENAI_API_KEY),
+        "OPENAI_MODEL": settings.OPENAI_MODEL,
+        "SEO_AI_PROVIDER": settings.SEO_AI_PROVIDER,
         "GEMINI_API_KEY": mask_secret(settings.GEMINI_API_KEY),
         "GROQ_API_KEY": mask_secret(settings.GROQ_API_KEY),
         "DEEPL_API_KEY": mask_secret(settings.DEEPL_API_KEY),
@@ -297,7 +318,14 @@ async def update_settings(updates: SettingsUpdate, _: bool = Depends(verify_key)
     """更新配置并写回 .env"""
     data = updates.dict(exclude_unset=True)
 
-    secret_keys = {"SHOPIFY_ACCESS_TOKEN", "GEMINI_API_KEY", "GROQ_API_KEY", "DEEPL_API_KEY", "ADMIN_KEY"}
+    secret_keys = {
+        "SHOPIFY_ACCESS_TOKEN",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPL_API_KEY",
+        "ADMIN_KEY",
+    }
     # 过滤空值以及前端回传的原打码值；新密码可以合法包含 "*"。
     actual_updates = {}
     for k, v in data.items():
@@ -311,6 +339,10 @@ async def update_settings(updates: SettingsUpdate, _: bool = Depends(verify_key)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    candidate_provider = actual_updates.get("SEO_AI_PROVIDER")
+    if candidate_provider and candidate_provider.lower() not in {"auto", "openai", "gemini", "groq"}:
+        raise HTTPException(status_code=400, detail="SEO 引擎只能为 auto/openai/gemini/groq")
+
     if actual_updates:
         try:
             settings.update_env(actual_updates)
@@ -318,6 +350,34 @@ async def update_settings(updates: SettingsUpdate, _: bool = Depends(verify_key)
             raise HTTPException(status_code=500, detail=f"Failed to update .env: {e}")
 
     return {"status": "success", "updated_keys": list(actual_updates.keys())}
+
+
+@app.get("/api/seo-glossary")
+async def list_seo_glossary(
+    locale: Optional[str] = None,
+    resource_type: Optional[str] = None,
+    _: bool = Depends(verify_key),
+):
+    return {
+        "terms": seo_glossary.list_terms(locale=locale, resource_type=resource_type),
+        "term_types": seo_glossary.TERM_TYPE_LABELS,
+    }
+
+
+@app.post("/api/seo-glossary")
+async def save_seo_glossary_term(term: SeoGlossaryTerm, _: bool = Depends(verify_key)):
+    try:
+        saved = seo_glossary.save_term(term.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "success", "term": saved}
+
+
+@app.delete("/api/seo-glossary/{term_id}")
+async def delete_seo_glossary_term(term_id: str, _: bool = Depends(verify_key)):
+    if not seo_glossary.delete_term(term_id):
+        raise HTTPException(status_code=404, detail="SEO term not found")
+    return {"status": "success"}
 
 
 # ================== Store Management APIs ==================
@@ -413,8 +473,8 @@ async def create_job(config: JobConfig, _: bool = Depends(verify_key)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not store_cfg:
         raise HTTPException(status_code=404, detail="Store configuration not found")
-    if config.enable_seo and not (settings.GEMINI_API_KEY or settings.GROQ_API_KEY):
-        raise HTTPException(status_code=400, detail="启用 SEO 重写前请先配置 Gemini 或 Groq API Key")
+    if config.enable_seo and not (settings.OPENAI_API_KEY or settings.GEMINI_API_KEY or settings.GROQ_API_KEY):
+        raise HTTPException(status_code=400, detail="启用 SEO 重写前请先配置 OpenAI、Gemini 或 Groq API Key")
     active_job = get_active_store_job(store_cfg["domain"])
     if active_job:
         raise HTTPException(status_code=409, detail=f"该店铺已有运行中的任务 #{active_job}")
@@ -566,6 +626,256 @@ def safe_csv_cell(value) -> str:
     return text
 
 
+def format_failure_reasons(summary: dict) -> str:
+    reasons = summary.get("failure_reasons") or {}
+    if not reasons:
+        return ""
+    return "；".join(f"{name}: {count}" for name, count in reasons.items())
+
+
+def format_usage_summary(usage: Optional[dict]) -> str:
+    if usage is None:
+        return "旧任务未记录"
+    parts = []
+    if usage.get("google_chars"):
+        parts.append(f"Google {usage['google_chars']} 字符")
+    if usage.get("deepl_chars"):
+        parts.append(f"DeepL {usage['deepl_chars']} 字符")
+    if usage.get("mymemory_words"):
+        parts.append(f"MyMemory {usage['mymemory_words']} 词")
+    if usage.get("gemini_requests"):
+        parts.append(f"Gemini {usage['gemini_requests']} 次")
+    if usage.get("groq_requests"):
+        parts.append(f"Groq {usage['groq_requests']} 次")
+    if usage.get("openai_requests"):
+        parts.append(f"OpenAI {usage['openai_requests']} 次")
+    return "；".join(parts) if parts else "无新增用量"
+
+
+def failure_identity(failure: dict) -> tuple:
+    return (
+        failure.get("resource_type"),
+        failure.get("product_id"),
+        failure.get("locale"),
+        failure.get("field"),
+        failure.get("stage"),
+        failure.get("category"),
+        failure.get("reason"),
+    )
+
+
+def collect_failure_details(logs: list[dict]) -> list[dict]:
+    failures = []
+    seen = set()
+    for entry in logs:
+        detail = entry.get("data") or {}
+        candidates = []
+        if detail.get("failure"):
+            candidates.append(detail["failure"])
+        candidates.extend(detail.get("failure_details") or [])
+        for failure in candidates:
+            identity = failure_identity(failure)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            failures.append(failure)
+    return failures
+
+
+def build_preview_url(domain: str | None, handle: str | None, locale: str | None, resource_type: str | None) -> str:
+    if not domain or not handle or not locale:
+        return ""
+    paths = {
+        "PRODUCT": "/products/",
+        "COLLECTION": "/collections/",
+        "PAGE": "/pages/",
+        "ARTICLE": "/blogs/",
+        "BLOG": "/blogs/",
+        "SHOP_POLICY": "/policies/",
+        "MENU": "/",
+    }
+    path = paths.get(resource_type or "PRODUCT", "/products/")
+    return f"https://{domain}/{locale}{path}{handle}"
+
+
+def compact_counter(counter: Counter) -> list[dict]:
+    return [
+        {"name": name, "count": count}
+        for name, count in counter.most_common()
+    ]
+
+
+def build_job_analysis(report_job: dict, logs: Optional[list[dict]] = None) -> dict:
+    logs = logs if logs is not None else db.get_job_logs(report_job["job_id"], limit=10000)
+    config = report_job["config"]
+    summary = report_job.get("summary") or {}
+    usage = report_job.get("usage")
+    failures = collect_failure_details(logs)
+
+    failure_by_target = defaultdict(list)
+    for failure in failures:
+        failure_by_target[(
+            failure.get("resource_type"),
+            failure.get("product_id"),
+            failure.get("locale"),
+        )].append(failure)
+
+    rows = []
+    status_counts = Counter()
+    resource_counts = Counter()
+    locale_counts = defaultdict(Counter)
+    failure_reasons = Counter(summary.get("failure_reasons") or {})
+    seo_terms_counter = Counter(summary.get("seo_terms_used") or {})
+
+    def append_outcome(entry: dict, detail: dict, locale: str, status: str, failure: Optional[dict] = None) -> None:
+        resource_type = detail.get("resource_type")
+        resource_id = detail.get("product_id")
+        dry_run = bool(detail.get("dry_run"))
+        status_label_map = {
+            "success": "演练成功" if dry_run else "写回成功",
+            "failed": "失败",
+            "skipped": "已跳过",
+            "interrupted": "中断",
+        }
+        status_counts[status] += 1
+        resource_counts[resource_type or "UNKNOWN"] += 1
+        if locale:
+            locale_counts[locale][status] += 1
+        rows.append({
+            "time": entry.get("created_at"),
+            "status": status,
+            "status_label": status_label_map.get(status, status),
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "handle": detail.get("handle"),
+            "domain": detail.get("domain"),
+            "locale": locale,
+            "dry_run": dry_run,
+            "preview_url": build_preview_url(
+                detail.get("domain"),
+                detail.get("handle"),
+                locale,
+                resource_type,
+            ),
+            "failure": failure,
+        })
+
+    for entry in logs:
+        if entry.get("type") != "product_done":
+            continue
+        detail = entry.get("data") or {}
+        for locale in detail.get("success") or []:
+            append_outcome(entry, detail, locale, "success")
+        for locale in detail.get("skipped") or []:
+            append_outcome(entry, detail, locale, "skipped")
+        for locale in detail.get("interrupted") or []:
+            append_outcome(entry, detail, locale, "interrupted")
+        for locale in detail.get("failed") or []:
+            failure = next(iter(failure_by_target.get((
+                detail.get("resource_type"),
+                detail.get("product_id"),
+                locale,
+            ), [])), None)
+            append_outcome(entry, detail, locale, "failed", failure)
+
+    for entry in logs:
+        detail = entry.get("data") or {}
+        for term in detail.get("seo_terms_used") or []:
+            name = term.get("term")
+            if name:
+                seo_terms_counter[name] += 1
+
+    if not rows and failures:
+        for failure in failures:
+            status_counts["failed"] += 1
+            resource_counts[failure.get("resource_type") or "UNKNOWN"] += 1
+            if failure.get("locale"):
+                locale_counts[failure["locale"]]["failed"] += 1
+            rows.append({
+                "time": None,
+                "status": "failed",
+                "status_label": "失败",
+                "resource_type": failure.get("resource_type"),
+                "resource_id": failure.get("product_id"),
+                "handle": failure.get("handle"),
+                "domain": None,
+                "locale": failure.get("locale"),
+                "dry_run": bool(summary.get("dry_run")),
+                "preview_url": "",
+                "failure": failure,
+            })
+
+    if not failure_reasons and failures:
+        failure_reasons.update(failure.get("category") or "未知错误" for failure in failures)
+
+    translation_chars = 0
+    ai_requests = 0
+    if usage:
+        translation_chars = int(usage.get("google_chars", 0)) + int(usage.get("deepl_chars", 0))
+        ai_requests = (
+            int(usage.get("gemini_requests", 0))
+            + int(usage.get("groq_requests", 0))
+            + int(usage.get("openai_requests", 0))
+        )
+
+    locale_breakdown = []
+    for locale, counts in sorted(locale_counts.items()):
+        total = sum(counts.values())
+        locale_breakdown.append({
+            "locale": locale,
+            "success": counts.get("success", 0),
+            "failed": counts.get("failed", 0),
+            "skipped": counts.get("skipped", 0),
+            "interrupted": counts.get("interrupted", 0),
+            "total": total,
+        })
+
+    return {
+        "job_id": report_job["job_id"],
+        "store_domain": report_job["store_domain"],
+        "status": report_job["status"],
+        "created_at": report_job["created_at"],
+        "updated_at": report_job["updated_at"],
+        "config": {
+            "enable_seo": config.get("enable_seo"),
+            "locales": config.get("locales"),
+            "resource_types": config.get("resource_types"),
+            "limit": config.get("limit"),
+            "dry_run": config.get("dry_run"),
+            "force_translate": config.get("force_translate"),
+        },
+        "summary": summary,
+        "usage": usage,
+        "usage_summary": format_usage_summary(usage),
+        "totals": {
+            "processed": summary.get("products_processed", 0),
+            "success": summary.get("total_success", status_counts.get("success", 0)),
+            "failed": summary.get("total_failed", status_counts.get("failed", 0)),
+            "skipped": summary.get("total_skipped", status_counts.get("skipped", 0)),
+            "interrupted": summary.get("resources_interrupted", status_counts.get("interrupted", 0)),
+            "translation_chars": translation_chars,
+            "mymemory_words": int(usage.get("mymemory_words", 0)) if usage else 0,
+            "ai_requests": ai_requests,
+        },
+        "status_counts": dict(status_counts),
+        "resource_breakdown": compact_counter(resource_counts),
+        "locale_breakdown": locale_breakdown,
+        "failure_reasons": dict(failure_reasons),
+        "failure_details": failures,
+        "seo_terms_used": dict(seo_terms_counter),
+        "result_rows": rows,
+    }
+
+
+def csv_response(output: io.StringIO, filename: str) -> Response:
+    content = "\ufeff" + output.getvalue()
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/api/jobs/{job_id}/report.csv")
 async def download_job_report(job_id: str, _: bool = Depends(verify_key)):
     """Download a task summary and event log without persisted credentials."""
@@ -574,10 +884,11 @@ async def download_job_report(job_id: str, _: bool = Depends(verify_key)):
     if not report_job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    config = report_job["config"]
-    summary = report_job.get("summary") or {}
-    usage = report_job.get("usage")
     logs = db.get_job_logs(job_id, limit=10000)
+    analysis = build_job_analysis(report_job, logs)
+    config = report_job["config"]
+    summary = analysis["summary"]
+    usage = analysis["usage"]
     output = io.StringIO(newline="")
     writer = csv.writer(output)
 
@@ -594,6 +905,7 @@ async def download_job_report(job_id: str, _: bool = Depends(verify_key)):
         ("处理资源数", summary.get("products_processed", "")),
         ("成功次数", summary.get("total_success", "")),
         ("失败次数", summary.get("total_failed", "")),
+        ("失败原因汇总", format_failure_reasons(summary)),
         ("跳过次数", summary.get("total_skipped", "")),
         ("中断资源数", summary.get("resources_interrupted", "")),
         ("任务用量记录", "已记录" if usage is not None else "旧任务未记录"),
@@ -602,15 +914,52 @@ async def download_job_report(job_id: str, _: bool = Depends(verify_key)):
         ("MyMemory 翻译词数", usage.get("mymemory_words", 0) if usage is not None else ""),
         ("Gemini SEO 请求数", usage.get("gemini_requests", 0) if usage is not None else ""),
         ("Groq SEO 请求数", usage.get("groq_requests", 0) if usage is not None else ""),
+        ("OpenAI SEO 请求数", usage.get("openai_requests", 0) if usage is not None else ""),
+        ("本次使用 SEO 词", format_failure_reasons({"failure_reasons": analysis["seo_terms_used"]})),
         ("错误", report_job.get("error") or ""),
     ]
     for key, value in metadata:
         writer.writerow([safe_csv_cell(key), safe_csv_cell(value)])
 
     writer.writerow([])
-    writer.writerow(["时间", "事件", "消息", "资源类型", "资源 ID", "语言"])
+    writer.writerow(["语言维度汇总"])
+    writer.writerow(["语言", "成功", "失败", "跳过", "中断", "合计"])
+    if analysis["locale_breakdown"]:
+        for row in analysis["locale_breakdown"]:
+            writer.writerow([
+                safe_csv_cell(row["locale"]),
+                safe_csv_cell(row["success"]),
+                safe_csv_cell(row["failed"]),
+                safe_csv_cell(row["skipped"]),
+                safe_csv_cell(row["interrupted"]),
+                safe_csv_cell(row["total"]),
+            ])
+    else:
+        writer.writerow(["暂无语言明细", "", "", "", "", ""])
+
+    writer.writerow([])
+    writer.writerow(["成功/失败/跳过明细"])
+    writer.writerow(["时间", "状态", "资源类型", "资源 ID", "Handle", "语言", "预览链接", "失败分类", "失败原因", "处理建议"])
+    for row in analysis["result_rows"]:
+        failure = row.get("failure") or {}
+        writer.writerow([
+            safe_csv_cell(row.get("time")),
+            safe_csv_cell(row.get("status_label")),
+            safe_csv_cell(row.get("resource_type")),
+            safe_csv_cell(row.get("resource_id")),
+            safe_csv_cell(row.get("handle")),
+            safe_csv_cell(row.get("locale")),
+            safe_csv_cell(row.get("preview_url")),
+            safe_csv_cell(failure.get("category")),
+            safe_csv_cell(failure.get("reason")),
+            safe_csv_cell(failure.get("advice")),
+        ])
+
+    writer.writerow([])
+    writer.writerow(["时间", "事件", "消息", "资源类型", "资源 ID", "语言", "失败阶段", "失败分类", "失败原因", "处理建议"])
     for entry in logs:
         detail = entry.get("data") or {}
+        failure = detail.get("failure") or {}
         writer.writerow([
             safe_csv_cell(entry.get("created_at")),
             safe_csv_cell(entry.get("type")),
@@ -618,16 +967,142 @@ async def download_job_report(job_id: str, _: bool = Depends(verify_key)):
             safe_csv_cell(detail.get("resource_type")),
             safe_csv_cell(detail.get("product_id")),
             safe_csv_cell(detail.get("locale")),
+            safe_csv_cell(failure.get("stage_label")),
+            safe_csv_cell(failure.get("category")),
+            safe_csv_cell(failure.get("reason")),
+            safe_csv_cell(failure.get("advice")),
         ])
 
-    content = "\ufeff" + output.getvalue()
-    return Response(
-        content=content,
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="translation-report-{job_id}.csv"'
-        },
-    )
+    failures = analysis["failure_details"]
+    if failures:
+        writer.writerow([])
+        writer.writerow(["失败明细"])
+        writer.writerow(["资源类型", "资源 ID", "语言", "字段", "失败阶段", "失败分类", "失败原因", "处理建议", "引擎尝试"])
+        for failure in failures:
+            attempts = failure.get("attempts") or []
+            attempt_text = "；".join(
+                f"{attempt.get('engine')}: {attempt.get('error')}" for attempt in attempts
+            )
+            writer.writerow([
+                safe_csv_cell(failure.get("resource_type")),
+                safe_csv_cell(failure.get("product_id")),
+                safe_csv_cell(failure.get("locale")),
+                safe_csv_cell(failure.get("field")),
+                safe_csv_cell(failure.get("stage_label")),
+                safe_csv_cell(failure.get("category")),
+                safe_csv_cell(failure.get("reason")),
+                safe_csv_cell(failure.get("advice")),
+                safe_csv_cell(attempt_text),
+            ])
+
+    return csv_response(output, f"translation-report-{job_id}.csv")
+
+
+@app.get("/api/jobs/{job_id}/failures.csv")
+async def download_failure_report(job_id: str, _: bool = Depends(verify_key)):
+    """Download only actionable failure rows for troubleshooting."""
+    db.flush()
+    report_job = db.get_job(job_id)
+    if not report_job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    analysis = build_job_analysis(report_job, db.get_job_logs(job_id, limit=10000))
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["失败清单"])
+    writer.writerow(["任务 ID", safe_csv_cell(report_job["job_id"])])
+    writer.writerow(["店铺", safe_csv_cell(report_job["store_domain"])])
+    writer.writerow(["状态", safe_csv_cell(report_job["status"])])
+    writer.writerow(["失败原因汇总", safe_csv_cell(format_failure_reasons({"failure_reasons": analysis["failure_reasons"]}))])
+    writer.writerow([])
+    writer.writerow(["资源类型", "资源 ID", "Handle", "语言", "字段", "失败阶段", "失败分类", "失败原因", "处理建议", "引擎尝试"])
+    failures = analysis["failure_details"]
+    if not failures:
+        writer.writerow(["无失败记录", "", "", "", "", "", "", "", "", ""])
+    for failure in failures:
+        attempts = failure.get("attempts") or []
+        attempt_text = "；".join(
+            f"{attempt.get('engine')}: {attempt.get('error')}" for attempt in attempts
+        )
+        writer.writerow([
+            safe_csv_cell(failure.get("resource_type")),
+            safe_csv_cell(failure.get("product_id")),
+            safe_csv_cell(failure.get("handle")),
+            safe_csv_cell(failure.get("locale")),
+            safe_csv_cell(failure.get("field")),
+            safe_csv_cell(failure.get("stage_label")),
+            safe_csv_cell(failure.get("category")),
+            safe_csv_cell(failure.get("reason")),
+            safe_csv_cell(failure.get("advice")),
+            safe_csv_cell(attempt_text),
+        ])
+    return csv_response(output, f"translation-failures-{job_id}.csv")
+
+
+@app.get("/api/jobs/{job_id}/delivery.csv")
+async def download_delivery_report(job_id: str, _: bool = Depends(verify_key)):
+    """Download a client-facing delivery report without internal provider errors."""
+    db.flush()
+    report_job = db.get_job(job_id)
+    if not report_job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    analysis = build_job_analysis(report_job, db.get_job_logs(job_id, limit=10000))
+    config = analysis["config"]
+    totals = analysis["totals"]
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["客户交付报告"])
+    writer.writerow(["店铺", safe_csv_cell(report_job["store_domain"])])
+    writer.writerow(["任务 ID", safe_csv_cell(report_job["job_id"])])
+    writer.writerow(["任务状态", safe_csv_cell(report_job["status"])])
+    writer.writerow(["创建时间", safe_csv_cell(report_job["created_at"])])
+    writer.writerow(["更新时间", safe_csv_cell(report_job["updated_at"])])
+    writer.writerow(["目标语言", safe_csv_cell(", ".join(config.get("locales") or ["全部已发布语言"]))])
+    writer.writerow(["内容类型", safe_csv_cell(", ".join(config.get("resource_types") or ["PRODUCT"]))])
+    writer.writerow([])
+    writer.writerow(["交付汇总"])
+    writer.writerow(["处理资源数", safe_csv_cell(totals["processed"])])
+    writer.writerow(["成功交付语言项", safe_csv_cell(totals["success"])])
+    writer.writerow(["已跳过已有最新译文", safe_csv_cell(totals["skipped"])])
+    writer.writerow(["需复核语言项", safe_csv_cell(totals["failed"] + totals["interrupted"])])
+    writer.writerow(["使用 SEO 词", safe_csv_cell(format_failure_reasons({"failure_reasons": analysis["seo_terms_used"]}))])
+    writer.writerow(["交付说明", "成功交付表示已写回 Shopify；跳过表示 Shopify 中已有最新译文；需复核项建议修复后续跑。"])
+    writer.writerow([])
+    writer.writerow(["交付明细"])
+    writer.writerow(["状态", "资源类型", "资源 ID", "Handle", "语言", "线上预览链接", "客户备注"])
+    if not analysis["result_rows"]:
+        writer.writerow(["暂无明细", "", "", "", "", "", ""])
+    for row in analysis["result_rows"]:
+        status = row.get("status")
+        if status == "failed":
+            note = "未交付，需复核后续跑"
+        elif status == "interrupted":
+            note = "任务中断，需续跑"
+        elif status == "skipped":
+            note = "已有最新译文，未重复写回"
+        else:
+            note = "已交付"
+        writer.writerow([
+            safe_csv_cell(row.get("status_label")),
+            safe_csv_cell(row.get("resource_type")),
+            safe_csv_cell(row.get("resource_id")),
+            safe_csv_cell(row.get("handle")),
+            safe_csv_cell(row.get("locale")),
+            safe_csv_cell(row.get("preview_url") if status in {"success", "skipped"} else ""),
+            safe_csv_cell(note),
+        ])
+    return csv_response(output, f"customer-delivery-{job_id}.csv")
+
+
+@app.get("/api/jobs/{job_id}/analysis")
+async def get_job_analysis(job_id: str, _: bool = Depends(verify_key)):
+    """Return structured job details for dashboard visualization."""
+    db.flush()
+    report_job = db.get_job(job_id)
+    if not report_job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return build_job_analysis(report_job, db.get_job_logs(job_id, limit=10000))
 
 
 @app.get("/api/jobs/{job_id}")

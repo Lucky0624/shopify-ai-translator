@@ -23,6 +23,8 @@ params = [
     '--hidden-import=utils.rate_limiter',
     '--hidden-import=utils.retry',
     '--hidden-import=utils.stats_tracker',
+    '--hidden-import=seo_glossary',
+    '--hidden-import=openai',
     '--clean',
     '--noconfirm',
     '--workpath=build_tmp',

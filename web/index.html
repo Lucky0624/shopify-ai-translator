@@ -159,13 +159,26 @@
   /* History */
   .history-list { display:flex; flex-direction:column; gap:8px; }
   .history-item {
-    display:flex; align-items:center; gap:12px; padding:10px 14px;
+    display:grid; grid-template-columns:1fr auto; gap:12px; padding:14px;
     background:var(--surface2); border:1px solid var(--border); border-radius:10px;
     font-size:12px;
   }
-  .history-item .hi-id { font-family:monospace; color:var(--accent); width:60px; flex-shrink:0; }
-  .history-item .hi-info { flex:1; color:var(--muted); line-height:1.55; }
-  .history-item .hi-actions { display:flex; gap:6px; flex-shrink:0; }
+  .history-item:hover { border-color:rgba(0,212,255,.28); background:rgba(255,255,255,.08); }
+  .history-item .hi-id { font-family:monospace; color:var(--accent); font-weight:700; }
+  .history-item .hi-title { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px; }
+  .history-item .hi-meta { color:var(--muted); line-height:1.55; margin-bottom:10px; }
+  .history-item .hi-actions { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; align-content:flex-start; max-width:230px; }
+  .history-metrics { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .metric-pill {
+    display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:999px;
+    border:1px solid var(--border); background:rgba(0,0,0,.16); color:var(--muted); font-size:11px;
+  }
+  .metric-pill strong { color:var(--text); font-weight:700; }
+  .metric-success { border-color:rgba(16,185,129,.28); color:var(--green); }
+  .metric-failed { border-color:rgba(239,68,68,.3); color:var(--red); }
+  .metric-skipped { border-color:rgba(100,116,139,.35); color:var(--muted); }
+  .metric-usage { border-color:rgba(0,212,255,.22); color:var(--accent); }
+  .history-note { color:var(--muted); line-height:1.55; }
   .btn-mini { background:transparent; border:1px solid var(--border); color:var(--muted); padding:3px 8px; border-radius:6px; cursor:pointer; font-size:11px; }
   .btn-mini:hover { border-color:var(--accent); color:var(--accent); }
   .hi-empty { color:var(--muted); font-size:13px; text-align:center; padding:20px; }
@@ -183,6 +196,7 @@
     background:var(--bg); border:1px solid var(--border); border-radius:16px;
     width:500px; max-width:90vw; padding:24px; box-shadow:0 10px 40px rgba(0,0,0,0.5);
   }
+  .modal-wide { width:min(1060px,94vw); max-height:88vh; overflow:auto; }
   .modal-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; }
   .modal-title { font-size:16px; font-weight:600; }
   .modal-close { background:none; border:none; color:var(--muted); font-size:20px; cursor:pointer; }
@@ -192,6 +206,23 @@
   .btn-primary { background:var(--accent); border:none; color:#000; padding:8px 16px; border-radius:8px; font-weight:600; cursor:pointer; }
   .btn-icon { background:var(--surface2); border:1px solid var(--border); color:var(--text); padding:6px 12px; border-radius:8px; cursor:pointer; font-size:13px; display:flex; align-items:center; gap:6px; }
   .btn-icon:hover { border-color:var(--accent); color:var(--accent); }
+  .detail-section { margin-top:16px; }
+  .detail-title { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.7px; margin-bottom:8px; }
+  .detail-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .detail-card { background:var(--surface2); border:1px solid var(--border); border-radius:12px; padding:12px; }
+  .detail-card .num { font-size:22px; font-weight:700; margin-bottom:4px; }
+  .detail-card .label { font-size:11px; color:var(--muted); }
+  .detail-table-wrap { max-height:320px; overflow:auto; border:1px solid var(--border); border-radius:12px; }
+  .detail-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .detail-table th, .detail-table td { padding:8px 10px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+  .detail-table th { position:sticky; top:0; background:#0b1020; color:var(--muted); font-weight:600; z-index:1; }
+  .detail-table td { color:var(--text); }
+  .detail-table tr:last-child td { border-bottom:none; }
+  .detail-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  @media(max-width:700px){
+    .history-item { grid-template-columns:1fr; }
+    .history-item .hi-actions { justify-content:flex-start; max-width:none; }
+  }
 </style>
 </head>
 <body>
@@ -368,6 +399,10 @@
           <span>Groq API 请求</span>
           <span id="statGroq">加载中...</span>
         </div>
+        <div class="info-row">
+          <span>OpenAI API 请求</span>
+          <span id="statOpenai">加载中...</span>
+        </div>
       </div>
     </div>
 
@@ -420,6 +455,25 @@
     </div>
 
     <div class="input-group">
+      <label>OpenAI API Key (用于 SEO，可选)</label>
+      <input type="text" id="set_openai" placeholder="sk-...">
+    </div>
+    <div class="input-group">
+      <label>OpenAI Model</label>
+      <input type="text" id="set_openai_model" placeholder="gpt-5.2">
+    </div>
+    <div class="input-group">
+      <label>SEO AI 引擎</label>
+      <select id="set_seo_provider" style="background:var(--surface2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:7px 12px; font-size:13px; width:100%; outline:none;">
+        <option value="auto">自动：OpenAI → Gemini → Groq</option>
+        <option value="openai">只使用 OpenAI</option>
+        <option value="gemini">只使用 Gemini</option>
+        <option value="groq">只使用 Groq</option>
+      </select>
+    </div>
+    <div class="divider" style="margin:16px 0"></div>
+
+    <div class="input-group">
       <label>Gemini API Key (用于 SEO，额度/计费以服务商为准)</label>
       <input type="text" id="set_gemini" placeholder="AIzaSy...">
     </div>
@@ -441,8 +495,73 @@
     </div>
 
     <div class="modal-footer">
+      <button class="btn-secondary" onclick="openSeoGlossaryModal()">SEO 词库</button>
       <button class="btn-secondary" onclick="closeSettingsModal()">取消</button>
       <button class="btn-primary" onclick="saveSettings()">保存配置</button>
+    </div>
+  </div>
+</div>
+
+<!-- SEO Glossary Modal -->
+<div class="modal-overlay" id="seoGlossaryModal">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">SEO 词库管理</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:4px;">按语言和资源类型维护核心词、品牌词、修饰词与禁用词。</div>
+      </div>
+      <button class="modal-close" onclick="closeSeoGlossaryModal()">&times;</button>
+    </div>
+
+    <div class="detail-grid">
+      <div class="input-group">
+        <label>SEO 词</label>
+        <input type="text" id="seo_term" placeholder="例：wireless charger">
+      </div>
+      <div class="input-group">
+        <label>语言</label>
+        <input type="text" id="seo_locale" value="ALL" placeholder="ALL / en / fr / de">
+      </div>
+      <div class="input-group">
+        <label>资源类型</label>
+        <select id="seo_resource_type" style="background:var(--surface2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:7px 12px; font-size:13px; width:100%; outline:none;">
+          <option value="ALL">ALL</option>
+          <option value="PRODUCT">PRODUCT</option>
+          <option value="COLLECTION">COLLECTION</option>
+          <option value="PAGE">PAGE</option>
+          <option value="ARTICLE">ARTICLE</option>
+          <option value="BLOG">BLOG</option>
+        </select>
+      </div>
+      <div class="input-group">
+        <label>词类型</label>
+        <select id="seo_term_type" style="background:var(--surface2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:7px 12px; font-size:13px; width:100%; outline:none;">
+          <option value="core">核心词</option>
+          <option value="brand">品牌词</option>
+          <option value="modifier">修饰词</option>
+          <option value="forbidden">禁用词</option>
+        </select>
+      </div>
+      <div class="input-group">
+        <label>优先级</label>
+        <input type="number" id="seo_priority" value="50" min="1" max="100">
+      </div>
+      <div class="input-group">
+        <label>备注</label>
+        <input type="text" id="seo_notes" placeholder="可选">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-secondary" onclick="closeSeoGlossaryModal()">关闭</button>
+      <button class="btn-primary" onclick="saveSeoGlossaryTerm()">添加词条</button>
+    </div>
+
+    <div class="detail-section">
+      <div class="detail-title">当前词库</div>
+      <div class="detail-table-wrap"><table class="detail-table">
+        <thead><tr><th>词</th><th>语言</th><th>资源</th><th>类型</th><th>优先级</th><th>备注</th><th>操作</th></tr></thead>
+        <tbody id="seoGlossaryList"><tr><td colspan="7" style="color:var(--muted)">加载中...</td></tr></tbody>
+      </table></div>
     </div>
   </div>
 </div>
@@ -477,6 +596,22 @@
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button class="btn-secondary" onclick="closeStoreManager()">关闭</button>
       <button class="btn-primary" onclick="addStore()">保存店铺</button>
+    </div>
+  </div>
+</div>
+
+<!-- Job Detail Modal -->
+<div class="modal-overlay" id="jobDetailModal">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">任务明细</div>
+        <div id="jobDetailSubtitle" style="font-size:12px; color:var(--muted); margin-top:4px;"></div>
+      </div>
+      <button class="modal-close" onclick="closeJobDetails()">&times;</button>
+    </div>
+    <div id="jobDetailBody">
+      <div style="color:var(--muted); font-size:13px;">加载中...</div>
     </div>
   </div>
 </div>
@@ -622,7 +757,7 @@
       document.getElementById('infoApi').textContent = d.api_version;
       document.getElementById('infoSource').textContent = d.source_locale?.toUpperCase() || '—';
       document.getElementById('infoCount').textContent = d.target_locales.length + ' 种语言';
-      seoProviderConfigured = Boolean(d.gemini_key_set || d.groq_key_set);
+      seoProviderConfigured = Boolean(d.openai_key_set || d.gemini_key_set || d.groq_key_set);
       document.getElementById('infoGemini').innerHTML = seoProviderConfigured
         ? '<span class="badge badge-green">已配置</span>'
         : '<span class="badge badge-red">未配置</span>';
@@ -650,6 +785,7 @@
         document.getElementById('statMymemory').innerHTML = `<strong style="color:var(--text)">${(stats.mymemory_words || 0).toLocaleString()}</strong> 词`;
         document.getElementById('statGemini').innerHTML = `<strong style="color:var(--text)">${(stats.gemini_requests || 0).toLocaleString()}</strong> 次`;
         document.getElementById('statGroq').innerHTML = `<strong style="color:var(--text)">${(stats.groq_requests || 0).toLocaleString()}</strong> 次`;
+        document.getElementById('statOpenai').innerHTML = `<strong style="color:var(--text)">${(stats.openai_requests || 0).toLocaleString()}</strong> 次`;
       }
     } catch(e) {}
   }
@@ -703,7 +839,7 @@
 
     if (!storeDomain) { alert('没有选择店铺'); return; }
     if (document.getElementById('toggleSeo').checked && !seoProviderConfigured) {
-      alert('启用 SEO 重写前请先在系统配置中添加 Gemini 或 Groq API Key');
+      alert('启用 SEO 重写前请先在系统配置中添加 OpenAI、Gemini 或 Groq API Key');
       return;
     }
 
@@ -830,6 +966,8 @@
          p2 = ` <a href="https://${safeDomain}/${safeLocale}${resPath}${safeHandle}" target="_blank" rel="noopener noreferrer" style="color:var(--green); font-size:11px; margin-left:8px; text-decoration:none; border:1px solid var(--green); padding:1px 4px; border-radius:3px;">🔍 查看线上结果</a>`;
       }
       addLog(color, `✓ ${escHtml(data.message)}` + p2);
+      const failureText = formatFailureDetails(data.failure_details);
+      if (failureText) addLog('err', escHtml(`失败原因：${failureText}`));
     } else if (t === 'complete') {
       const s = data.summary;
       setStatus(data.status === 'stopped' ? 'stopped' : 'done');
@@ -837,6 +975,8 @@
       const successLabel = s.dry_run ? '演练成功' : '成功写回';
       const resultPrefix = data.status === 'stopped' ? '任务已停止。已完成部分：' : '任务完成！';
       addLog(data.status === 'stopped' ? 'warn' : 'ok', `${resultPrefix}${successLabel} ${s.total_success || 0} 次，失败 ${s.total_failed || 0} 次，跳过 ${s.total_skipped || 0} 次。`);
+      const reasonText = formatFailureReasons(s.failure_reasons);
+      if (reasonText) addLog('err', escHtml(`失败原因汇总：${reasonText}`));
       document.getElementById('btnStart').disabled = false;
       document.getElementById('btnStop').style.display = 'none';
       loadHistory();
@@ -908,6 +1048,11 @@
     const skipped = Number(s.total_skipped) || 0;
     const interrupted = Number(s.resources_interrupted) || 0;
     const usage = s.usage || {};
+    const translationChars = Number(usage.google_chars || 0) + Number(usage.deepl_chars || 0);
+    const aiRequests = Number(usage.gemini_requests || 0) + Number(usage.groq_requests || 0) + Number(usage.openai_requests || 0);
+    const outcomeTotal = success + failed + skipped + interrupted;
+    const successRate = outcomeTotal ? Math.round((success / outcomeTotal) * 100) : 0;
+    const failureReasons = formatFailureReasons(s.failure_reasons);
     const successLabel = s.dry_run ? '演练成功次数' : '成功写回次数';
     sec.style.display = 'block';
     document.getElementById('summaryGrid').innerHTML = `
@@ -932,6 +1077,14 @@
         <div class="stat-label">中断资源数</div>
       </div>
       <div class="stat-card">
+        <div class="stat-num" style="color:${failed?'var(--yellow)':'var(--green)'}">${successRate}%</div>
+        <div class="stat-label">成功占比</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--accent)">${translationChars.toLocaleString()}</div>
+        <div class="stat-label">翻译字符合计</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-num" style="color:var(--accent)">${(usage.google_chars || 0).toLocaleString()}</div>
         <div class="stat-label">本任务 Google 字符</div>
       </div>
@@ -943,7 +1096,71 @@
         <div class="stat-num" style="color:var(--accent2)">${(usage.mymemory_words || 0).toLocaleString()}</div>
         <div class="stat-label">本任务 MyMemory 词</div>
       </div>
+      <div class="stat-card">
+        <div class="stat-num" style="color:var(--accent2)">${aiRequests.toLocaleString()}</div>
+        <div class="stat-label">SEO AI 请求</div>
+      </div>
+      ${failureReasons ? `
+      <div class="stat-card" style="grid-column:1/-1; text-align:left;">
+        <div style="font-size:13px; color:var(--red); font-weight:600;">失败原因汇总</div>
+        <div style="font-size:12px; color:var(--text); margin-top:6px; line-height:1.5;">${escHtml(failureReasons)}</div>
+      </div>` : ''}
     `;
+  }
+
+  function formatFailureReasons(reasons) {
+    if (!reasons || !Object.keys(reasons).length) return '';
+    return Object.entries(reasons)
+      .map(([name, count]) => `${name} ${Number(count || 0).toLocaleString()} 次`)
+      .join(' · ');
+  }
+
+  function formatFailureDetails(details) {
+    if (!details || !details.length) return '';
+    return details.map(item => {
+      const prefix = [item.locale, item.stage_label, item.category].filter(Boolean).join(' / ');
+      return `${prefix}: ${item.reason}${item.advice ? `；建议：${item.advice}` : ''}`;
+    }).join(' | ');
+  }
+
+  function fmtNum(value) {
+    return Number(value || 0).toLocaleString();
+  }
+
+  function getUsageTotals(usage) {
+    const empty = { translationChars: 0, mymemoryWords: 0, aiRequests: 0 };
+    if (!usage) return empty;
+    return {
+      translationChars: Number(usage.google_chars || 0) + Number(usage.deepl_chars || 0),
+      mymemoryWords: Number(usage.mymemory_words || 0),
+      aiRequests: Number(usage.gemini_requests || 0) + Number(usage.groq_requests || 0) + Number(usage.openai_requests || 0),
+    };
+  }
+
+  function formatUsageCompact(usage) {
+    if (!usage) return '旧任务未记录用量';
+    const totals = getUsageTotals(usage);
+    const details = [];
+    if (totals.translationChars) details.push(`翻译字符 ${fmtNum(totals.translationChars)}`);
+    if (totals.mymemoryWords) details.push(`MyMemory ${fmtNum(totals.mymemoryWords)} 词`);
+    if (totals.aiRequests) details.push(`SEO 请求 ${fmtNum(totals.aiRequests)} 次`);
+    return details.length ? details.join(' · ') : '本任务无新增引擎用量';
+  }
+
+  function statusLabel(status) {
+    const statusMap = { done: '完成', error: '错误', running: '运行中', pending: '排队', stopped: '已停止', interrupted: '已中断' };
+    return statusMap[status] || status;
+  }
+
+  function statusBadgeClass(status) {
+    if (status === 'done') return 'badge-green';
+    if (status === 'error') return 'badge-red';
+    if (status === 'stopped' || status === 'interrupted') return 'badge-yellow';
+    return 'badge-blue';
+  }
+
+  function metricPill(label, value, cls = '') {
+    return `<span class="metric-pill ${cls}">${escHtml(label)} <strong>${escHtml(fmtNum(value))}</strong></span>`;
   }
 
   function formatJobUsage(usage) {
@@ -954,6 +1171,7 @@
     if (usage.mymemory_words) details.push(`MyMemory ${usage.mymemory_words.toLocaleString()} 词`);
     if (usage.gemini_requests) details.push(`Gemini ${usage.gemini_requests.toLocaleString()} 次`);
     if (usage.groq_requests) details.push(`Groq ${usage.groq_requests.toLocaleString()} 次`);
+    if (usage.openai_requests) details.push(`OpenAI ${usage.openai_requests.toLocaleString()} 次`);
     return details.length ? details.join(' · ') : '本任务无新增引擎用量';
   }
 
@@ -973,13 +1191,6 @@
       jobs.slice(0,10).forEach(j => {
         const div = document.createElement('div');
         div.className = 'history-item';
-        const badgeCls = j.status === 'done'
-          ? 'badge-green'
-          : j.status === 'error'
-            ? 'badge-red'
-            : (j.status === 'stopped' || j.status === 'interrupted')
-              ? 'badge-yellow'
-              : 'badge-blue';
         const time = formatHistoryTime(j.created_at);
         const domain = j.store_domain || '未知店铺';
         const types = j.config.resource_types?.length ? j.config.resource_types.join('/') : 'PRODUCT';
@@ -987,25 +1198,61 @@
         const limit = j.config.limit ? `最多 ${j.config.limit} 项` : '不限数量';
         const seo = j.config.enable_seo ? '· 开启SEO' : '';
         const dry = j.config.dry_run ? '· 演练模式' : '';
-        const summaryLabel = j.config.dry_run ? '次演练成功' : '次写回成功';
-        const summary = j.summary
-          ? `· ${j.summary.total_success||0} ${summaryLabel} · ${j.summary.total_skipped||0} 次跳过 · ${j.summary.resources_interrupted||0} 项中断`
-          : '';
-        const usage = formatJobUsage(j.usage);
-        const statusMap = { 'done': '完成', 'error': '错误', 'running': '运行中', 'pending': '排队', 'stopped': '已停止', 'interrupted': '已中断' };
+        const s = j.summary || {};
+        const success = Number(s.total_success || 0);
+        const failed = Number(s.total_failed || 0);
+        const skipped = Number(s.total_skipped || 0);
+        const interrupted = Number(s.resources_interrupted || 0);
+        const processed = Number(s.products_processed || 0);
+        const usageTotals = getUsageTotals(j.usage);
+        const failureReasons = j.summary ? formatFailureReasons(j.summary.failure_reasons) : '';
+        const metricHtml = [
+          metricPill('资源', processed),
+          metricPill(j.config.dry_run ? '演练成功' : '写回成功', success, 'metric-success'),
+          metricPill('失败', failed, failed ? 'metric-failed' : ''),
+          metricPill('跳过', skipped, 'metric-skipped'),
+          interrupted ? metricPill('中断', interrupted, 'metric-failed') : '',
+          metricPill('字符', usageTotals.translationChars, 'metric-usage'),
+        ].filter(Boolean).join('');
+        const usageLine = formatUsageCompact(j.usage);
         div.innerHTML = `
-          <span class="hi-id">#${escHtml(j.job_id)}</span>
-          <span class="hi-info">${escHtml(`${time} · ${domain} · ${types}`)}<br>${escHtml(`${langs} · ${limit} ${seo} ${dry} ${summary}`)}<br>${escHtml(usage)}</span>
-          <span class="badge ${badgeCls}">${escHtml(statusMap[j.status] || j.status)}</span>
+          <div>
+            <div class="hi-title">
+              <span class="hi-id">#${escHtml(j.job_id)}</span>
+              <span class="badge ${statusBadgeClass(j.status)}">${escHtml(statusLabel(j.status))}</span>
+              <span style="color:var(--muted)">${escHtml(domain)}</span>
+            </div>
+            <div class="hi-meta">${escHtml(`${time} · ${types} · ${langs} · ${limit} ${seo} ${dry}`)}</div>
+            <div class="history-metrics">${metricHtml}</div>
+            <div class="history-note">${escHtml(usageLine)}${failureReasons ? `<br><span style="color:var(--red)">失败原因：${escHtml(failureReasons)}</span>` : ''}</div>
+          </div>
         `;
         const actions = document.createElement('span');
         actions.className = 'hi-actions';
 
+        const detailButton = document.createElement('button');
+        detailButton.className = 'btn-mini';
+        detailButton.textContent = '明细';
+        detailButton.onclick = () => openJobDetails(j.job_id);
+        actions.appendChild(detailButton);
+
         const reportButton = document.createElement('button');
         reportButton.className = 'btn-mini';
-        reportButton.textContent = '报告';
-        reportButton.onclick = () => downloadReport(j.job_id);
+        reportButton.textContent = '总报告';
+        reportButton.onclick = () => downloadJobExport(j.job_id, 'report');
         actions.appendChild(reportButton);
+
+        const failureButton = document.createElement('button');
+        failureButton.className = 'btn-mini';
+        failureButton.textContent = '失败清单';
+        failureButton.onclick = () => downloadJobExport(j.job_id, 'failures');
+        actions.appendChild(failureButton);
+
+        const deliveryButton = document.createElement('button');
+        deliveryButton.className = 'btn-mini';
+        deliveryButton.textContent = '交付';
+        deliveryButton.onclick = () => downloadJobExport(j.job_id, 'delivery');
+        actions.appendChild(deliveryButton);
 
         if (['error', 'stopped', 'interrupted'].includes(j.status)) {
           const retryButton = document.createElement('button');
@@ -1020,9 +1267,16 @@
     } catch(e) {}
   }
 
-  async function downloadReport(jobId) {
+  const EXPORT_TYPES = {
+    report: { path: 'report.csv', filename: id => `translation-report-${id}.csv` },
+    failures: { path: 'failures.csv', filename: id => `translation-failures-${id}.csv` },
+    delivery: { path: 'delivery.csv', filename: id => `customer-delivery-${id}.csv` },
+  };
+
+  async function downloadJobExport(jobId, type = 'report') {
     try {
-      const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/report.csv`, {
+      const exportType = EXPORT_TYPES[type] || EXPORT_TYPES.report;
+      const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/${exportType.path}`, {
         headers: authHeaders()
       });
       if (!r.ok) {
@@ -1033,13 +1287,224 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `translation-report-${jobId}.csv`;
+      link.download = exportType.filename(jobId);
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
       alert('报告下载失败: ' + e.message);
+    }
+  }
+
+  async function downloadReport(jobId) {
+    return downloadJobExport(jobId, 'report');
+  }
+
+  function closeJobDetails() {
+    document.getElementById('jobDetailModal').style.display = 'none';
+  }
+
+  async function openJobDetails(jobId) {
+    const modal = document.getElementById('jobDetailModal');
+    const body = document.getElementById('jobDetailBody');
+    document.getElementById('jobDetailSubtitle').textContent = `#${jobId}`;
+    body.innerHTML = '<div style="color:var(--muted); font-size:13px;">加载任务明细中...</div>';
+    modal.style.display = 'flex';
+    try {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/analysis`, { headers: authHeaders() });
+      if (!r.ok) {
+        const err = await r.json();
+        throw new Error(err.detail || '加载失败');
+      }
+      const analysis = await r.json();
+      renderJobDetails(analysis);
+    } catch (e) {
+      body.innerHTML = `<div style="color:var(--red); font-size:13px;">明细加载失败：${escHtml(e.message)}</div>`;
+    }
+  }
+
+  function renderJobDetails(a) {
+    const body = document.getElementById('jobDetailBody');
+    const subtitle = document.getElementById('jobDetailSubtitle');
+    const totals = a.totals || {};
+    const usage = a.usage || {};
+    subtitle.textContent = `#${a.job_id} · ${a.store_domain || '未知店铺'} · ${statusLabel(a.status)} · ${formatHistoryTime(a.created_at)}`;
+    const failureReasons = formatFailureReasons(a.failure_reasons);
+    const localeRows = (a.locale_breakdown || []).map(row => `
+      <tr>
+        <td>${escHtml(row.locale)}</td>
+        <td style="color:var(--green)">${fmtNum(row.success)}</td>
+        <td style="color:var(--red)">${fmtNum(row.failed)}</td>
+        <td>${fmtNum(row.skipped)}</td>
+        <td style="color:var(--yellow)">${fmtNum(row.interrupted)}</td>
+        <td>${fmtNum(row.total)}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" style="color:var(--muted)">暂无语言维度明细</td></tr>';
+    const failureRows = (a.failure_details || []).map(f => `
+      <tr>
+        <td>${escHtml(f.resource_type || '')}</td>
+        <td>${escHtml(f.product_id || '')}</td>
+        <td>${escHtml(f.locale || '')}</td>
+        <td>${escHtml(f.field || '')}</td>
+        <td>${escHtml(f.category || '')}</td>
+        <td>${escHtml(f.reason || '')}<br><span style="color:var(--muted)">${escHtml(f.advice || '')}</span></td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" style="color:var(--muted)">暂无失败明细</td></tr>';
+    const resultRows = (a.result_rows || []).slice(0, 120).map(row => {
+      const failure = row.failure || {};
+      const preview = row.preview_url
+        ? `<a href="${escHtml(row.preview_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">预览</a>`
+        : '';
+      return `
+        <tr>
+          <td>${escHtml(row.status_label || '')}</td>
+          <td>${escHtml(row.resource_type || '')}</td>
+          <td>${escHtml(row.resource_id || '')}</td>
+          <td>${escHtml(row.locale || '')}</td>
+          <td>${preview}</td>
+          <td>${escHtml(failure.category || '')}</td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="6" style="color:var(--muted)">暂无成功/失败明细</td></tr>';
+
+    body.innerHTML = `
+      <div class="detail-grid">
+        <div class="detail-card"><div class="num" style="color:var(--accent)">${fmtNum(totals.processed)}</div><div class="label">处理资源数</div></div>
+        <div class="detail-card"><div class="num" style="color:var(--green)">${fmtNum(totals.success)}</div><div class="label">成功/演练成功语言项</div></div>
+        <div class="detail-card"><div class="num" style="color:${totals.failed ? 'var(--red)' : 'var(--green)'}">${fmtNum(totals.failed)}</div><div class="label">失败语言项</div></div>
+        <div class="detail-card"><div class="num">${fmtNum(totals.skipped)}</div><div class="label">已跳过语言项</div></div>
+        <div class="detail-card"><div class="num" style="color:var(--accent)">${fmtNum(totals.translation_chars)}</div><div class="label">Google/DeepL 字符合计</div></div>
+        <div class="detail-card"><div class="num" style="color:var(--accent2)">${fmtNum(totals.mymemory_words)}</div><div class="label">MyMemory 词数</div></div>
+      </div>
+      <div class="detail-actions">
+        <button class="btn-mini" onclick="downloadJobExport('${escHtml(a.job_id)}','report')">下载总报告</button>
+        <button class="btn-mini" onclick="downloadJobExport('${escHtml(a.job_id)}','failures')">下载失败清单</button>
+        <button class="btn-mini" onclick="downloadJobExport('${escHtml(a.job_id)}','delivery')">下载客户交付报告</button>
+      </div>
+      <div class="detail-section">
+        <div class="detail-title">翻译字数与请求</div>
+        <div class="history-metrics">
+          ${metricPill('Google 字符', usage.google_chars || 0, 'metric-usage')}
+          ${metricPill('DeepL 字符', usage.deepl_chars || 0, 'metric-usage')}
+          ${metricPill('MyMemory 词', usage.mymemory_words || 0, 'metric-usage')}
+          ${metricPill('Gemini 请求', usage.gemini_requests || 0)}
+          ${metricPill('Groq 请求', usage.groq_requests || 0)}
+          ${metricPill('OpenAI 请求', usage.openai_requests || 0)}
+        </div>
+        ${failureReasons ? `<div class="history-note" style="color:var(--red); margin-top:8px;">失败原因汇总：${escHtml(failureReasons)}</div>` : ''}
+      </div>
+      <div class="detail-section">
+        <div class="detail-title">语言维度</div>
+        <div class="detail-table-wrap"><table class="detail-table">
+          <thead><tr><th>语言</th><th>成功</th><th>失败</th><th>跳过</th><th>中断</th><th>合计</th></tr></thead>
+          <tbody>${localeRows}</tbody>
+        </table></div>
+      </div>
+      <div class="detail-section">
+        <div class="detail-title">成功/失败/跳过明细（最多显示 120 条，完整数据请导出总报告）</div>
+        <div class="detail-table-wrap"><table class="detail-table">
+          <thead><tr><th>状态</th><th>资源类型</th><th>资源 ID</th><th>语言</th><th>预览</th><th>失败分类</th></tr></thead>
+          <tbody>${resultRows}</tbody>
+        </table></div>
+      </div>
+      <div class="detail-section">
+        <div class="detail-title">失败清单</div>
+        <div class="detail-table-wrap"><table class="detail-table">
+          <thead><tr><th>资源类型</th><th>资源 ID</th><th>语言</th><th>字段</th><th>分类</th><th>原因与建议</th></tr></thead>
+          <tbody>${failureRows}</tbody>
+        </table></div>
+      </div>
+    `;
+  }
+
+  async function openSeoGlossaryModal() {
+    document.getElementById('seoGlossaryModal').style.display = 'flex';
+    await loadSeoGlossary();
+  }
+
+  function closeSeoGlossaryModal() {
+    document.getElementById('seoGlossaryModal').style.display = 'none';
+  }
+
+  function seoTermTypeLabel(type) {
+    const labels = { core: '核心词', brand: '品牌词', modifier: '修饰词', forbidden: '禁用词' };
+    return labels[type] || type || '';
+  }
+
+  async function loadSeoGlossary() {
+    const list = document.getElementById('seoGlossaryList');
+    list.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">加载中...</td></tr>';
+    try {
+      const r = await fetch('/api/seo-glossary', { headers: authHeaders() });
+      if (!r.ok) {
+        const err = await r.json();
+        throw new Error(err.detail || '加载失败');
+      }
+      const data = await r.json();
+      const terms = data.terms || [];
+      if (!terms.length) {
+        list.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">暂无词条。先添加几个核心词，SEO 重写就会优先参考它们。</td></tr>';
+        return;
+      }
+      list.innerHTML = terms.map(term => `
+        <tr>
+          <td>${escHtml(term.term)}</td>
+          <td>${escHtml(term.locale)}</td>
+          <td>${escHtml(term.resource_type)}</td>
+          <td>${escHtml(seoTermTypeLabel(term.term_type))}</td>
+          <td>${escHtml(term.priority)}</td>
+          <td>${escHtml(term.notes || '')}</td>
+          <td><button class="btn-mini" onclick="deleteSeoGlossaryTerm(decodeURIComponent('${encodeURIComponent(term.id)}'))">删除</button></td>
+        </tr>
+      `).join('');
+    } catch (e) {
+      list.innerHTML = `<tr><td colspan="7" style="color:var(--red)">词库加载失败：${escHtml(e.message)}</td></tr>`;
+    }
+  }
+
+  async function saveSeoGlossaryTerm() {
+    const payload = {
+      term: document.getElementById('seo_term').value.trim(),
+      locale: document.getElementById('seo_locale').value.trim() || 'ALL',
+      resource_type: document.getElementById('seo_resource_type').value,
+      term_type: document.getElementById('seo_term_type').value,
+      priority: Number(document.getElementById('seo_priority').value || 50),
+      notes: document.getElementById('seo_notes').value.trim(),
+      enabled: true,
+    };
+    if (!payload.term) {
+      alert('请先填写 SEO 词');
+      return;
+    }
+    try {
+      const r = await fetch('/api/seo-glossary', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || '保存失败');
+      document.getElementById('seo_term').value = '';
+      document.getElementById('seo_notes').value = '';
+      await loadSeoGlossary();
+    } catch (e) {
+      alert('SEO 词保存失败: ' + e.message);
+    }
+  }
+
+  async function deleteSeoGlossaryTerm(termId) {
+    if (!confirm('确定删除这个 SEO 词吗？')) return;
+    try {
+      const r = await fetch(`/api/seo-glossary/${encodeURIComponent(termId)}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || '删除失败');
+      await loadSeoGlossary();
+    } catch (e) {
+      alert('SEO 词删除失败: ' + e.message);
     }
   }
 
@@ -1093,6 +1558,9 @@
       if (!r.ok) throw new Error('鉴权失败或请求错误');
       const data = await r.json();
 
+      document.getElementById('set_openai').value = data.OPENAI_API_KEY || '';
+      document.getElementById('set_openai_model').value = data.OPENAI_MODEL || 'gpt-5.2';
+      document.getElementById('set_seo_provider').value = data.SEO_AI_PROVIDER || 'auto';
       document.getElementById('set_gemini').value = data.GEMINI_API_KEY || '';
       document.getElementById('set_groq').value = data.GROQ_API_KEY || '';
       document.getElementById('set_deepl').value = data.DEEPL_API_KEY || '';
@@ -1130,6 +1598,9 @@
   async function saveSettings() {
     const adminKey = getAdminKey();
     const payload = {
+      OPENAI_API_KEY: document.getElementById('set_openai').value.trim(),
+      OPENAI_MODEL: document.getElementById('set_openai_model').value.trim() || 'gpt-5.2',
+      SEO_AI_PROVIDER: document.getElementById('set_seo_provider').value,
       GEMINI_API_KEY: document.getElementById('set_gemini').value.trim(),
       GROQ_API_KEY: document.getElementById('set_groq').value.trim(),
       DEEPL_API_KEY: document.getElementById('set_deepl').value.trim(),

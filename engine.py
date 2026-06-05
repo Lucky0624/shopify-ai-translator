@@ -4,19 +4,92 @@ engine.py — 翻译核心引擎（解耦版）
 支持 CLI 和 Web 两种调用方式，通过 callback 推送进度
 """
 import logging
+import re
 import time
 import threading
 from typing import Callable, Optional
 
 from config import settings
 from shopify_sync import ShopifyClient
-from translator import translate_product_fields
+from translator import TranslationUnavailableError, translate_product_fields
 from seo_optimizer import seo_rewrite_product
 from database import db
 from utils.stats_tracker import bind_job_usage, unbind_job_usage
 import translation_memory as tm
 
 logger = logging.getLogger(__name__)
+
+FAILURE_STAGE_LABELS = {
+    "translation": "翻译引擎",
+    "seo": "SEO 重写",
+    "shopify_write": "Shopify 写回",
+    "job": "任务执行",
+}
+
+SECRET_PATTERNS = [
+    (re.compile(r"shpat_[A-Za-z0-9_\-]+"), "shpat_***"),
+    (re.compile(r"AIza[A-Za-z0-9_\-]+"), "AIza***"),
+    (re.compile(r"gsk_[A-Za-z0-9_\-]+"), "gsk_***"),
+    (re.compile(r"sk-[A-Za-z0-9_\-]+"), "sk-***"),
+]
+
+
+def sanitize_error_message(value, limit: int = 600) -> str:
+    message = str(value) if value is not None else "未知错误"
+    message = " ".join(message.split())
+    for pattern, replacement in SECRET_PATTERNS:
+        message = pattern.sub(replacement, message)
+    return message[:limit] + ("..." if len(message) > limit else "")
+
+
+def classify_failure(stage: str, message: str, error: Exception | None = None) -> tuple[str, str]:
+    text = (message or "").lower()
+    if isinstance(error, TranslationUnavailableError) or "所有翻译引擎均失败" in message:
+        return "翻译引擎不可用", "查看失败明细中的各引擎错误；可稍后重试，或配置 DeepL / 检查网络代理。"
+    if any(token in text for token in ("401", "unauthorized", "invalid api key", "invalid access token")):
+        return "认证失败", "检查 Shopify token 或第三方 API Key 是否正确，并在系统配置中重新保存。"
+    if any(token in text for token in ("403", "forbidden", "access denied", "write_translations", "read_translations")):
+        return "权限不足", "确认 Shopify App 已授予 read_translations / write_translations 以及对应资源读取权限。"
+    if any(token in text for token in ("429", "too many requests", "rate limit", "rate_limit", "resource_exhausted", "quota")):
+        return "限流或额度不足", "等待一段时间后续跑；必要时降低任务范围或配置备用翻译服务。"
+    if any(token in text for token in ("timeout", "timed out")):
+        return "网络超时", "检查网络连接/代理，或稍后通过历史记录续跑失败任务。"
+    if any(token in text for token in ("connection", "network", "dns", "name resolution", "remote end closed")):
+        return "网络连接异常", "检查本机网络、代理和防火墙是否允许访问 Shopify 与翻译服务。"
+    if "digest" in text:
+        return "内容摘要过期", "Shopify 内容可能已变化；续跑会重新拉取最新 digest 后再写回。"
+    if any(token in text for token in ("locale", "language", "target_lang", "unsupported")):
+        return "语言不支持或语言代码错误", "检查目标语言是否已在 Shopify 发布，或尝试配置 DeepL/其他翻译引擎。"
+    if stage == "shopify_write" or "graphql" in text:
+        return "Shopify API 错误", "查看报告中的 Shopify 错误详情，确认权限、资源状态和 API 版本。"
+    return "未知错误", "查看完整报告中的错误文本；如果重复出现，可以把该条错误发给我继续定位。"
+
+
+def build_failure_detail(
+    *,
+    stage: str,
+    resource_type: str | None,
+    product_id: str | None,
+    handle: str | None,
+    locale: str | None,
+    error,
+) -> dict:
+    message = sanitize_error_message(error)
+    category, advice = classify_failure(stage, message, error if isinstance(error, Exception) else None)
+    attempts = getattr(error, "attempts", None) or []
+    return {
+        "stage": stage,
+        "stage_label": FAILURE_STAGE_LABELS.get(stage, stage),
+        "category": category,
+        "reason": message,
+        "advice": advice,
+        "resource_type": resource_type,
+        "product_id": product_id,
+        "handle": handle,
+        "locale": locale,
+        "field": getattr(error, "field", None),
+        "attempts": attempts,
+    }
 
 
 class TranslationJob:
@@ -129,7 +202,15 @@ class TranslationJob:
             total_failed = 0
             total_skipped = 0
             resources_interrupted = 0
+            failure_details = []
+            failure_reasons = {}
+            seo_terms_used = {}
             processed = 0
+
+            def record_failure(failure: dict) -> None:
+                failure_details.append(failure)
+                category = failure["category"]
+                failure_reasons[category] = failure_reasons.get(category, 0) + 1
 
             # 遍历请求的所有资源类型
             for res_type in resource_types:
@@ -164,6 +245,7 @@ class TranslationJob:
                     locales_failed = []
                     locales_skipped = []
                     locales_interrupted = []
+                    locale_failure_details = []
 
                     for locale in target_locales:
                         if self.status == "stopped": break
@@ -229,7 +311,32 @@ class TranslationJob:
                                     "product_id": numeric_id,
                                     "locale": locale,
                                 }, callback)
-                                translations = seo_rewrite_product(translations, locale)
+                                translations, seo_metadata = seo_rewrite_product(
+                                    translations,
+                                    locale,
+                                    resource_type=res_type,
+                                    return_metadata=True,
+                                )
+                                used_terms = seo_metadata.get("used_terms") or []
+                                for term in used_terms:
+                                    name = term.get("term")
+                                    if not name:
+                                        continue
+                                    seo_terms_used[name] = seo_terms_used.get(name, 0) + 1
+                                if used_terms:
+                                    self.emit("log", {
+                                        "message": (
+                                            f"  [{locale}] SEO 词库命中: "
+                                            + ", ".join(term["term"] for term in used_terms)
+                                        ),
+                                        "level": "seo",
+                                        "product_id": numeric_id,
+                                        "handle": handle,
+                                        "domain": store_domain,
+                                        "resource_type": res_type,
+                                        "locale": locale,
+                                        "seo_terms_used": used_terms,
+                                    }, callback)
 
                             if self.status == "stopped":
                                 break
@@ -241,23 +348,62 @@ class TranslationJob:
                                     locales_success.append(locale)
                                     total_success += 1
                                 else:
+                                    failure = build_failure_detail(
+                                        stage="shopify_write",
+                                        resource_type=res_type,
+                                        product_id=numeric_id,
+                                        handle=handle,
+                                        locale=locale,
+                                        error=client.last_error or "Shopify 写回失败，但未返回详细错误。",
+                                    )
+                                    record_failure(failure)
+                                    locale_failure_details.append(failure)
                                     locales_failed.append(locale)
                                     total_failed += 1
+                                    self.emit("log", {
+                                        "message": (
+                                            f"  [{locale}] 写回失败: "
+                                            f"{failure['category']} - {failure['reason']}；建议：{failure['advice']}"
+                                        ),
+                                        "level": "error",
+                                        "product_id": numeric_id,
+                                        "handle": handle,
+                                        "domain": store_domain,
+                                        "resource_type": res_type,
+                                        "locale": locale,
+                                        "failure": failure,
+                                    }, callback)
                             else:
                                 locales_success.append(locale)
                                 total_success += 1
 
                         except Exception as e:
-                            logger.error(f"Error: {resource_id} [{locale}]: {e}")
+                            stage = "translation" if isinstance(e, TranslationUnavailableError) else "job"
+                            failure = build_failure_detail(
+                                stage=stage,
+                                resource_type=res_type,
+                                product_id=numeric_id,
+                                handle=handle,
+                                locale=locale,
+                                error=e,
+                            )
+                            record_failure(failure)
+                            locale_failure_details.append(failure)
+                            logger.error("Error: %s [%s]: %s", resource_id, locale, e)
                             locales_failed.append(locale)
                             total_failed += 1
                             self.emit("log", {
-                                "message": f"  [{locale}] 错误: {e}",
+                                "message": (
+                                    f"  [{locale}] 失败: "
+                                    f"{failure['category']} - {failure['reason']}；建议：{failure['advice']}"
+                                ),
                                 "level": "error",
                                 "product_id": numeric_id,
                                 "handle": handle,
                                 "domain": store_domain,
+                                "resource_type": res_type,
                                 "locale": locale,
+                                "failure": failure,
                             }, callback)
                     if self.status == "stopped":
                         finished_locales = set(locales_success + locales_failed + locales_skipped)
@@ -278,6 +424,7 @@ class TranslationJob:
                         "failed": locales_failed,
                         "skipped": locales_skipped,
                         "interrupted": locales_interrupted,
+                        "failure_details": locale_failure_details,
                         "message": (
                             f"{res_type} {numeric_id}: {len(locales_success)} "
                             f"{'演练成功' if dry_run else '成功'}, "
@@ -305,6 +452,9 @@ class TranslationJob:
                 "total_failed": total_failed,
                 "total_skipped": total_skipped,
                 "resources_interrupted": resources_interrupted,
+                "failure_reasons": failure_reasons,
+                "failure_samples": failure_details[:50],
+                "seo_terms_used": seo_terms_used,
                 "seo_enabled": enable_seo,
                 "dry_run": dry_run,
                 "usage": db.get_job_usage(self.job_id) or {},
@@ -324,8 +474,24 @@ class TranslationJob:
         except Exception as e:
             self.status = "error"
             self.error = str(e)
-            db.update_job_status(self.job_id, "error", error=self.error)
-            self.emit("error", {"message": f"严重错误: {e}"}, callback)
+            failure = build_failure_detail(
+                stage="job",
+                resource_type=None,
+                product_id=None,
+                handle=None,
+                locale=None,
+                error=e,
+            )
+            self.summary = {
+                "failure_reasons": {failure["category"]: 1},
+                "failure_samples": [failure],
+                "usage": db.get_job_usage(self.job_id) or {},
+            }
+            db.update_job_status(self.job_id, "error", summary=self.summary, error=self.error)
+            self.emit("error", {
+                "message": f"严重错误: {failure['category']} - {failure['reason']}；建议：{failure['advice']}",
+                "failure": failure,
+            }, callback)
             logger.exception("Translation job failed")
         finally:
             unbind_job_usage(usage_token)
