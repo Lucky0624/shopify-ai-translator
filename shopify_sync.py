@@ -38,10 +38,10 @@ def build_translatable_resources_query(target_locales: list[str]) -> str:
         # GraphQL 别名不能包含中划线，所以把 pt-BR 转换成 pt_BR
         alias_name = loc.replace("-", "_")
         aliases += f'        {alias_name}: translations(locale: "{loc}") {{ key outdated }}\n'
-        
+
     return f"""
     query GetTranslatableResources($resourceType: TranslatableResourceType!, $after: String) {{
-      translatableResources(resourceType: $resourceType, first: 10, after: $after) {{
+      translatableResources(resourceType: $resourceType, first: {settings.PRODUCTS_PER_PAGE}, after: $after) {{
         edges {{
           node {{
             resourceId
@@ -85,13 +85,14 @@ mutation RegisterTranslations($resourceId: ID!, $translations: [TranslationInput
 
 class ShopifyClient:
     """封装单一店铺的 Shopify GraphQL 客户端"""
-    def __init__(self, domain: str, token: str, api_version: str = "2024-01"):
+    def __init__(self, domain: str, token: str, api_version: str = settings.DEFAULT_SHOPIFY_API_VERSION):
         self.domain = domain
         self.api_url = f"https://{domain}/admin/api/{api_version}/graphql.json"
         self.headers = {
             "Content-Type": "application/json",
             "X-Shopify-Access-Token": token,
         }
+        self.last_error = None
 
     def _gql_request(self, query: str, variables: dict = None) -> dict:
         """执行 GraphQL 请求（带限流控制和错误处理）"""
@@ -162,7 +163,7 @@ class ShopifyClient:
             variables = {"resourceType": resource_type}
             if cursor:
                 variables["after"] = cursor
-                
+
             data = self._gql_request(query, variables)
 
             resources = data.get("translatableResources", {})
@@ -214,8 +215,13 @@ class ShopifyClient:
         user_errors = result.get("userErrors", [])
 
         if user_errors:
+            self.last_error = "; ".join(
+                f"{err.get('field') or 'translation'}: {err.get('message') or err}"
+                for err in user_errors
+            )
             for err in user_errors:
                 logger.error(f"[{self.domain}] 推送错误 [{locale}] {resource_id}: {err}")
             return False
 
+        self.last_error = None
         return True

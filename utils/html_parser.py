@@ -4,13 +4,12 @@ utils/html_parser.py — HTML 标签安全提取与还原工具
 确保所有 HTML 标签、属性、DOM 结构完整保留
 """
 import re
-import logging
+from html import escape
 from bs4 import BeautifulSoup
-
-logger = logging.getLogger(__name__)
 
 # 占位符格式：不含任何翻译引擎会误处理的特殊字符
 PLACEHOLDER_PATTERN = "§{idx}§"
+SKIP_CONTENT_TAGS = {"script", "style", "noscript"}
 
 
 def extract_texts(html: str) -> tuple[list[str], str]:
@@ -51,7 +50,8 @@ def extract_texts(html: str) -> tuple[list[str], str]:
                     child.replace_with(f"{prefix}{placeholder}{suffix}")
                     idx += 1
             elif isinstance(child, Tag):
-                replace_text_node(child)
+                if child.name not in SKIP_CONTENT_TAGS:
+                    replace_text_node(child)
 
     # 从 body 开始处理（lxml 会自动添加 html/body 标签）
     body = soup.find("body")
@@ -77,7 +77,7 @@ def restore_html(template: str, translated_texts: list[str]) -> str:
     result = template
     for idx, text in enumerate(translated_texts):
         placeholder = PLACEHOLDER_PATTERN.format(idx=idx)
-        result = result.replace(placeholder, text, 1)
+        result = result.replace(placeholder, escape(text, quote=False), 1)
     return result
 
 
@@ -96,9 +96,7 @@ def translate_html(html: str, translate_fn) -> str:
     if not texts:
         return html
 
-    try:
-        translated = translate_fn(texts)
-        return restore_html(template, translated)
-    except Exception as e:
-        logger.error(f"HTML 翻译还原失败: {e}，返回原文")
-        return html
+    translated = translate_fn(texts)
+    if len(translated) != len(texts):
+        raise ValueError("HTML 翻译结果数量与源文本节点数量不一致")
+    return restore_html(template, translated)

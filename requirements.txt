@@ -14,8 +14,11 @@ deep-translator>=1.11.4
 beautifulsoup4>=4.12.0
 lxml>=5.0.0
 
-# Google Gemini（SEO 重写，免费 API）
-google-generativeai>=0.8.0
+# Google Gemini（SEO 重写，官方 Google Gen AI SDK）
+google-genai>=1.0.0
+
+# OpenAI（SEO 重写，可选）
+openai>=2.0.0
 
 # Groq（SEO 重写备用，免费 API）
 groq>=0.11.0
@@ -25,3 +28,11 @@ tenacity>=8.2.0
 
 # 美化命令行输出
 rich>=13.7.0
+
+# 加密（用于安全存储 tokens）
+cryptography>=41.0.0
+
+# Web 后端框架
+fastapi>=0.104.0
+uvicorn>=0.24.0
+pydantic>=2.0.0

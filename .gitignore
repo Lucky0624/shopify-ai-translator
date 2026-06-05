@@ -5,9 +5,16 @@ __pycache__/
 .venv
 env/
 venv/
-data/stores.json
+data/
 logs/
 *.log
+*.db
 test_*.py
+!tests/
+!tests/test_*.py
 .vscode/
 .idea/
+dist/
+build_tmp/
+*.spec
+*.exe
